@@ -241,9 +241,9 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, created_at) VALUES (?, ?, ?, 'customer', ?, ?)").bind(crypto.randomUUID(), tenantId, conversationId, message, now),
     env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, ai_model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)").bind(assistantId, tenantId, conversationId, answer, result.model ?? model, new Date().toISOString()),
     env.DB.prepare("UPDATE conversations SET updated_at = ? WHERE id = ? AND tenant_id = ?").bind(new Date().toISOString(), conversationId, tenantId),
-    env.DB.prepare("INSERT INTO usage_events (id, tenant_id, event_type, quantity, metadata_json, created_at) VALUES (?, ?, 'ai_message', 1, ?, ?)").bind(crypto.randomUUID(), tenantId, JSON.stringify({ model: result.model ?? env.OPENAI_MODEL ?? "gpt-4.1-mini" }), new Date().toISOString()),
+    env.DB.prepare("INSERT INTO usage_events (id, tenant_id, event_type, quantity, metadata_json, created_at) VALUES (?, ?, 'ai_message', 1, ?, ?)").bind(crypto.randomUUID(), tenantId, JSON.stringify({ model: result.model ?? env.AI_MODEL ?? "@cf/google/gemma-4-26b-a4b-it" }), new Date().toISOString()),
   ]);
-  return json({ ok: true, conversation_id: conversationId, answer, model: result.model ?? env.OPENAI_MODEL ?? "gpt-4.1-mini" });
+  return json({ ok: true, conversation_id: conversationId, answer, model: result.model ?? env.AI_MODEL ?? "@cf/google/gemma-4-26b-a4b-it" });
 }
 
 export default {
