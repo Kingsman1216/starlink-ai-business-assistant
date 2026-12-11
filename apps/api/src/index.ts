@@ -17,6 +17,8 @@ interface AccessClaims {
   nbf?: number;
 }
 
+class AuthenticationError extends Error {}
+
 const SERVICE = "starlink-ai-api";
 
 function json(data: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -58,34 +60,34 @@ function decodeJsonPart<T>(value: string): T {
 
 async function verifyAccessToken(request: Request, env: Env): Promise<AccessClaims> {
   const token = request.headers.get("Cf-Access-Jwt-Assertion");
-  if (!token) throw new Error("Authentication required");
+  if (!token) throw new AuthenticationError("Authentication required");
   const parts = token.split(".");
-  if (parts.length !== 3) throw new Error("Invalid access token");
+  if (parts.length !== 3) throw new AuthenticationError("Invalid access token");
 
   const header = decodeJsonPart<{ alg?: string; kid?: string }>(parts[0]);
   const claims = decodeJsonPart<AccessClaims>(parts[1]);
-  if (header.alg !== "RS256" || !header.kid) throw new Error("Unsupported access token");
+  if (header.alg !== "RS256" || !header.kid) throw new AuthenticationError("Unsupported access token");
 
   const domain = env.ACCESS_TEAM_DOMAIN.replace(/^https?:\/\//, "").replace(/\/$/, "");
   const issuer = "https://" + domain;
-  if (claims.iss !== issuer) throw new Error("Invalid token issuer");
+  if (claims.iss !== issuer) throw new AuthenticationError("Invalid token issuer");
   const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audience.includes(env.ACCESS_AUD)) throw new Error("Invalid token audience");
+  if (!audience.includes(env.ACCESS_AUD)) throw new AuthenticationError("Invalid token audience");
 
   const now = Math.floor(Date.now() / 1000);
   if (!claims.exp || claims.exp <= now || (claims.nbf && claims.nbf > now)) {
-    throw new Error("Expired or not-yet-valid access token");
+    throw new AuthenticationError("Expired or not-yet-valid access token");
   }
   if (!claims.sub || !claims.email || !claims.email.includes("@")) {
-    throw new Error("Access identity is incomplete");
+    throw new AuthenticationError("Access identity is incomplete");
   }
 
   const jwksUrl = issuer + "/cdn-cgi/access/certs";
   const jwksResponse = await fetch(jwksUrl, { cf: { cacheTtl: 300, cacheEverything: true } });
-  if (!jwksResponse.ok) throw new Error("Unable to verify access identity");
+  if (!jwksResponse.ok) throw new AuthenticationError("Unable to verify access identity");
   const jwks = await jwksResponse.json() as { keys?: JsonWebKey[] };
   const jwk = (jwks.keys ?? []).find((key) => (key as JsonWebKey & { kid?: string }).kid === header.kid);
-  if (!jwk) throw new Error("Unknown access signing key");
+  if (!jwk) throw new AuthenticationError("Unknown access signing key");
 
   const publicKey = await crypto.subtle.importKey(
     "jwk",
@@ -97,7 +99,7 @@ async function verifyAccessToken(request: Request, env: Env): Promise<AccessClai
   const signed = new TextEncoder().encode(parts[0] + "." + parts[1]);
   const signature = decodePart(parts[2]);
   const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, signature, signed);
-  if (!valid) throw new Error("Invalid access token signature");
+  if (!valid) throw new AuthenticationError("Invalid access token signature");
   return claims;
 }
 
@@ -111,7 +113,7 @@ async function resolveUser(request: Request, env: Env) {
 
   if (existing) {
     if (existing.auth_subject && existing.auth_subject !== subject) {
-      throw new Error("This email is linked to a different identity");
+      throw new AuthenticationError("This email is linked to a different identity");
     }
     await env.DB.prepare(
       "UPDATE users SET auth_subject = ?, full_name = ?, updated_at = ? WHERE id = ?",
@@ -122,7 +124,7 @@ async function resolveUser(request: Request, env: Env) {
   const bySubject = await env.DB.prepare(
     "SELECT id FROM users WHERE auth_subject = ? LIMIT 1",
   ).bind(subject).first<{ id: string }>();
-  if (bySubject) throw new Error("Identity is already linked to another account");
+  if (bySubject) throw new AuthenticationError("Identity is already linked to another account");
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -166,7 +168,7 @@ export default {
         ).bind(user.id).all();
         return json({ ok: true, user, tenants: memberships.results ?? [] }, 200, cors);
       } catch (error) {
-        return json({ ok: false, error: error instanceof Error ? error.message : "Authentication failed" }, 401, cors);
+        return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Internal server error" }, error instanceof AuthenticationError ? 401 : 500, cors);
       }
     }
 
@@ -216,7 +218,7 @@ export default {
         return json({ ok: true, tenant: { id: tenantId, name, slug, status: "trial", role: "owner" } }, 201, cors);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unable to create business";
-        const status = message.includes("Authentication") || message.includes("token") || message.includes("identity") ? 401 : 400;
+        const status = error instanceof AuthenticationError ? 401 : (error instanceof SyntaxError ? 400 : (message.includes("Business name") ? 400 : 500));
         return json({ ok: false, error: message }, status, cors);
       }
     }
