@@ -1,0 +1,14 @@
+name = "starlink-ai-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-11"
+
+[vars]
+APP_ENV = "development"
+ALLOWED_ORIGINS = "http://localhost:5173"
+
+# Create a dedicated D1 database for this product, then replace the values below.
+# Do not reuse the Academy or STARLINK MASTERS PAY databases.
+# [[d1_databases]]
+# binding = "DB"
+# database_name = "starlink-ai-platform"
+# database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
