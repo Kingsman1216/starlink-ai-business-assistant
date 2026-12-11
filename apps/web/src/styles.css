@@ -107,3 +107,10 @@ footer b{padding:0 5px;color:#c1cad5}
 .tenant-card{display:flex;align-items:center;gap:14px;background:#fff;border:1px solid #e7edf5;border-radius:12px;padding:18px}
 .tenant-card h3{margin:0 0 5px}.tenant-card p{font-size:10px;color:#8190a4;margin:0;text-transform:capitalize}
 @media(max-width:600px){.auth-card{padding:25px 21px}.business-form{grid-template-columns:1fr}.business-form .primary-button{width:100%}}
+
+.github-button{width:100%;height:43px;margin-top:14px;border:1px solid #dce4ef;border-radius:8px;background:#fff;color:#20344f;font:700 12px "DM Sans",sans-serif;display:flex;align-items:center;justify-content:center;gap:10px;cursor:pointer}
+.github-button:hover{background:#f7f9fc;border-color:#b9c8da}
+.github-button:disabled{opacity:.6;cursor:not-allowed}
+.github-mark{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;background:#17243a;color:#fff;font-size:8px;font-weight:800;letter-spacing:-.4px}
+.auth-divider{display:flex;align-items:center;gap:12px;margin-top:16px;color:#9aa7b8;font-size:9px;font-weight:700;letter-spacing:1px}
+.auth-divider:before,.auth-divider:after{content:"";height:1px;background:#e8edf4;flex:1}
