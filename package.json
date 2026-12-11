@@ -1,0 +1,14 @@
+{
+  "name": "starlink-ai-business-assistant",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/web",
+    "apps/api"
+  ],
+  "scripts": {
+    "dev:web": "npm run dev --workspace @starlink-ai/web",
+    "build:web": "npm run build --workspace @starlink-ai/web",
+    "typecheck": "npm run typecheck --workspace @starlink-ai/api && npm run typecheck --workspace @starlink-ai/web"
+  }
+}
