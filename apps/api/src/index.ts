@@ -91,7 +91,7 @@ async function verifySupabaseToken(request: Request, env: Env): Promise<AuthClai
     throw new AuthenticationError("Expired or not-yet-valid access token");
   }
   if (!claims.email || !claims.email.includes("@")) {
-    throw new AuthenticationError("Authenticated account has no verified email");
+    throw new AuthenticationError("Authenticated account email is missing");
   }
 
   const jwksResponse = await fetch(baseUrl + "/auth/v1/.well-known/jwks.json", {
