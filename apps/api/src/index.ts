@@ -2,19 +2,18 @@ export interface Env {
   DB: D1Database;
   APP_ENV?: string;
   ALLOWED_ORIGINS?: string;
-  ACCESS_TEAM_DOMAIN: string;
-  ACCESS_AUD: string;
+  SUPABASE_URL: string;
 }
 
-interface AccessClaims {
+interface AuthClaims {
   iss?: string;
   aud?: string | string[];
+  role?: string;
   sub?: string;
   email?: string;
-  name?: string;
-  common_name?: string;
   exp?: number;
   nbf?: number;
+  user_metadata?: { full_name?: string; name?: string };
 }
 
 class AuthenticationError extends Error {}
@@ -58,53 +57,72 @@ function decodeJsonPart<T>(value: string): T {
   return JSON.parse(new TextDecoder().decode(decodePart(value))) as T;
 }
 
-async function verifyAccessToken(request: Request, env: Env): Promise<AccessClaims> {
-  const token = request.headers.get("Cf-Access-Jwt-Assertion");
-  if (!token) throw new AuthenticationError("Authentication required");
+async function verifySupabaseToken(request: Request, env: Env): Promise<AuthClaims> {
+  const authorization = request.headers.get("Authorization") ?? "";
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+  if (!match) throw new AuthenticationError("Authentication required");
+  const token = match[1];
   const parts = token.split(".");
   if (parts.length !== 3) throw new AuthenticationError("Invalid access token");
 
-  const header = decodeJsonPart<{ alg?: string; kid?: string }>(parts[0]);
-  const claims = decodeJsonPart<AccessClaims>(parts[1]);
-  if (header.alg !== "RS256" || !header.kid) throw new AuthenticationError("Unsupported access token");
+  let header: { alg?: string; kid?: string };
+  let claims: AuthClaims;
+  try {
+    header = decodeJsonPart(parts[0]);
+    claims = decodeJsonPart(parts[1]);
+  } catch {
+    throw new AuthenticationError("Invalid access token");
+  }
+  if (!header.kid || !["ES256", "RS256"].includes(header.alg ?? "")) {
+    throw new AuthenticationError("Unsupported access token");
+  }
 
-  const domain = env.ACCESS_TEAM_DOMAIN.replace(/^https?:\/\//, "").replace(/\/$/, "");
-  const issuer = "https://" + domain;
-  if (claims.iss !== issuer) throw new AuthenticationError("Invalid token issuer");
-  const audience = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
-  if (!audience.includes(env.ACCESS_AUD)) throw new AuthenticationError("Invalid token audience");
-
+  const baseUrl = env.SUPABASE_URL.replace(/\/$/, "");
+  const issuer = baseUrl + "/auth/v1";
+  if (claims.iss !== issuer || claims.sub == null || !claims.sub) {
+    throw new AuthenticationError("Invalid token issuer or subject");
+  }
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!audiences.includes("authenticated") || claims.role !== "authenticated") {
+    throw new AuthenticationError("Invalid token audience or role");
+  }
   const now = Math.floor(Date.now() / 1000);
   if (!claims.exp || claims.exp <= now || (claims.nbf && claims.nbf > now)) {
     throw new AuthenticationError("Expired or not-yet-valid access token");
   }
-  if (!claims.sub || !claims.email || !claims.email.includes("@")) {
-    throw new AuthenticationError("Access identity is incomplete");
+  if (!claims.email || !claims.email.includes("@")) {
+    throw new AuthenticationError("Authenticated account has no verified email");
   }
 
-  const jwksUrl = issuer + "/cdn-cgi/access/certs";
-  const jwksResponse = await fetch(jwksUrl, { cf: { cacheTtl: 300, cacheEverything: true } });
-  if (!jwksResponse.ok) throw new AuthenticationError("Unable to verify access identity");
-  const jwks = await jwksResponse.json() as { keys?: JsonWebKey[] };
-  const jwk = (jwks.keys ?? []).find((key) => (key as JsonWebKey & { kid?: string }).kid === header.kid);
-  if (!jwk) throw new AuthenticationError("Unknown access signing key");
+  const jwksResponse = await fetch(baseUrl + "/auth/v1/.well-known/jwks.json", {
+    cf: { cacheTtl: 300, cacheEverything: true },
+  });
+  if (!jwksResponse.ok) throw new AuthenticationError("Unable to verify account identity");
+  const jwks = await jwksResponse.json() as { keys?: (JsonWebKey & { kid?: string; alg?: string })[] };
+  const jwk = (jwks.keys ?? []).find((key) => key.kid === header.kid);
+  if (!jwk) throw new AuthenticationError("Unknown account signing key");
 
-  const publicKey = await crypto.subtle.importKey(
-    "jwk",
-    jwk,
-    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
-    false,
-    ["verify"],
-  );
+  let publicKey: CryptoKey;
+  if (header.alg === "ES256" && jwk.kty === "EC" && jwk.crv === "P-256") {
+    publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]);
+  } else if (header.alg === "RS256" && jwk.kty === "RSA") {
+    publicKey = await crypto.subtle.importKey("jwk", jwk, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["verify"]);
+  } else {
+    throw new AuthenticationError("Unsupported account signing key");
+  }
+
   const signed = new TextEncoder().encode(parts[0] + "." + parts[1]);
   const signature = decodePart(parts[2]);
-  const valid = await crypto.subtle.verify("RSASSA-PKCS1-v1_5", publicKey, signature, signed);
+  const algorithm = header.alg === "ES256"
+    ? { name: "ECDSA", hash: "SHA-256" }
+    : { name: "RSASSA-PKCS1-v1_5" };
+  const valid = await crypto.subtle.verify(algorithm, publicKey, signature, signed);
   if (!valid) throw new AuthenticationError("Invalid access token signature");
   return claims;
 }
 
 async function resolveUser(request: Request, env: Env) {
-  const claims = await verifyAccessToken(request, env);
+  const claims = await verifySupabaseToken(request, env);
   const email = claims.email!.trim().toLowerCase();
   const subject = claims.sub!;
   const existing = await env.DB.prepare(
@@ -117,7 +135,7 @@ async function resolveUser(request: Request, env: Env) {
     }
     await env.DB.prepare(
       "UPDATE users SET auth_subject = ?, full_name = ?, updated_at = ? WHERE id = ?",
-    ).bind(subject, claims.name ?? claims.common_name ?? existing.full_name, new Date().toISOString(), existing.id).run();
+    ).bind(subject, claims.user_metadata?.full_name ?? claims.user_metadata?.name ?? existing.full_name, new Date().toISOString(), existing.id).run();
     return { id: existing.id, email: existing.email, full_name: claims.name ?? claims.common_name ?? existing.full_name };
   }
 
@@ -130,7 +148,7 @@ async function resolveUser(request: Request, env: Env) {
   const now = new Date().toISOString();
   await env.DB.prepare(
     "INSERT INTO users (id, email, full_name, auth_subject, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
-  ).bind(id, email, claims.name ?? claims.common_name ?? email, subject, now, now).run();
+  ).bind(id, email, claims.user_metadata?.full_name ?? claims.user_metadata?.name ?? email, subject, now, now).run();
   return { id, email, full_name: claims.name ?? claims.common_name ?? email };
 }
 
