@@ -5,7 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 APP_ENV = "development"
-OPENAI_MODEL = "gpt-4.1-mini"
+AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
 SUPABASE_URL = "https://jselkmlxicezmwkmetay.supabase.co"
 ALLOWED_ORIGINS = "http://localhost:5173"
 # Replace with the exact deployed frontend origin(s) in production.
@@ -15,3 +15,6 @@ binding = "DB"
 database_name = "starlink-ai-platform"
 database_id = "44fdf159-3d20-47a4-8642-8bde3ab761db"
 migrations_dir = "../../database/migrations"
+
+[ai]
+binding = "AI"
