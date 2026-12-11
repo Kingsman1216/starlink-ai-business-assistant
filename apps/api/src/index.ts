@@ -136,7 +136,7 @@ async function resolveUser(request: Request, env: Env) {
     await env.DB.prepare(
       "UPDATE users SET auth_subject = ?, full_name = ?, updated_at = ? WHERE id = ?",
     ).bind(subject, claims.user_metadata?.full_name ?? claims.user_metadata?.name ?? existing.full_name, new Date().toISOString(), existing.id).run();
-    return { id: existing.id, email: existing.email, full_name: claims.name ?? claims.common_name ?? existing.full_name };
+    return { id: existing.id, email: existing.email, full_name: claims.user_metadata?.full_name ?? claims.user_metadata?.name ?? existing.full_name };
   }
 
   const bySubject = await env.DB.prepare(
@@ -149,7 +149,7 @@ async function resolveUser(request: Request, env: Env) {
   await env.DB.prepare(
     "INSERT INTO users (id, email, full_name, auth_subject, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'active', ?, ?)",
   ).bind(id, email, claims.user_metadata?.full_name ?? claims.user_metadata?.name ?? email, subject, now, now).run();
-  return { id, email, full_name: claims.name ?? claims.common_name ?? email };
+  return { id, email, full_name: claims.user_metadata?.full_name ?? claims.user_metadata?.name ?? email };
 }
 
 function slugify(value: string): string {
@@ -168,7 +168,7 @@ export default {
       if (request.method !== "GET") return json({ ok: false, error: "Method not allowed" }, 405, cors);
       try {
         await env.DB.prepare("SELECT 1 AS ok").first();
-        return json({ ok: true, service: SERVICE, stage: "access-auth-tenant-api", database: "connected" }, 200, cors);
+        return json({ ok: true, service: SERVICE, stage: "supabase-auth-tenant-api", database: "connected" }, 200, cors);
       } catch {
         return json({ ok: false, service: SERVICE, error: "Database unavailable" }, 503, cors);
       }
