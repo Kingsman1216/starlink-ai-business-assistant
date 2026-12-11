@@ -33,7 +33,7 @@ WhatsApp Business Platform, M-Pesa subscriptions, file uploads, and Android pack
 - Membership roles: owner, admin, staff, viewer. Authorization is enforced server-side.
 - Do not expose cross-tenant aggregate data.
 
-Authentication provider and session strategy will be selected before protected business endpoints are added. Until then, the API exposes health/version endpoints only.
+Supabase Auth manages customer registration, email/password sign-in, sessions and password recovery. The web client sends its Supabase access token as a Bearer token. The Cloudflare Worker verifies the JWT signature against the project's Supabase JWKS and validates issuer, audience, role and expiry before mapping the Supabase subject to D1 users.auth_subject. D1 remains the source of truth for business data and tenant membership.
 
 ## 4. AI safety and grounding
 
