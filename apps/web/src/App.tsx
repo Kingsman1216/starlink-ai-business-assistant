@@ -20,6 +20,11 @@ export default function App() {
   const [businessName, setBusinessName] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
+  const [aiInput, setAiInput] = useState("");
+  const [aiMessages, setAiMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiConversationId, setAiConversationId] = useState("");
+
 
   async function loadWorkspace(activeSession: Session) {
     if (!API_URL) {
@@ -127,6 +132,28 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function sendAiMessage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const messageText = aiInput.trim();
+    const tenantId = tenants[0]?.id;
+    if (!messageText || !tenantId || !API_URL || !session) return;
+    setAiBusy(true); setError(""); setAiInput("");
+    setAiMessages((items) => [...items, { role: "user", content: messageText }]);
+    try {
+      const response = await fetch(API_URL + "/v1/ai/chat", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: "Bearer " + session.access_token },
+        body: JSON.stringify({ tenant_id: tenantId, message: messageText, ...(aiConversationId ? { conversation_id: aiConversationId } : {}) }),
+      });
+      const data = await response.json() as { ok: boolean; answer?: string; conversation_id?: string; error?: string };
+      if (!response.ok || !data.ok || !data.answer) throw new Error(data.error ?? "The AI assistant could not respond.");
+      setAiConversationId(data.conversation_id ?? "");
+      setAiMessages((items) => [...items, { role: "assistant", content: data.answer! }]);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "AI request failed.");
+    } finally { setAiBusy(false); }
+  }
+
   async function signOut() {
     if (!supabase) return;
     setBusy(true);
@@ -183,6 +210,16 @@ export default function App() {
         <div className="notice"><span className="notice-icon">i</span><span><strong>Secure workspace</strong> — your identity is verified by Supabase and your business membership is checked by the Cloudflare API.</span></div>
         <div className="section-heading"><div><div className="eyebrow">YOUR WORKSPACE</div><h2>Business overview</h2></div><span className="muted-label">{tenants.length} business workspace{tenants.length === 1 ? "" : "s"}</span></div>
         {tenants.length === 0 ? <div className="setup-card setup-stack"><div className="setup-copy"><div className="setup-icon">✦</div><div><h3>Let's set up your business</h3><p>Create your first business workspace. You will become its owner.</p></div></div><form className="business-form" onSubmit={createBusiness}><label>Business or trading name<input required minLength={2} maxLength={100} value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="e.g. STARLINK MASTERS" /></label><button className="primary-button" disabled={busy || !API_URL}>{busy ? "Creating…" : "Create business workspace →"}</button></form></div> : <div className="tenant-list">{tenants.map((tenant) => <article className="tenant-card" key={tenant.id}><div className="setup-icon">S</div><div><h3>{tenant.name}</h3><p>{tenant.role} · {tenant.status}</p></div></article>)}</div>}
+        {tenants.length > 0 && <section className="ai-chat-card">
+          <div className="ai-chat-heading"><div><div className="eyebrow">YOUR AI BUSINESS ASSISTANT</div><h2>Ask your business assistant</h2><p>Get help using your business profile and approved knowledge.</p></div><span className="ai-live"><i /> AI workspace</span></div>
+          <div className="ai-chat-messages" aria-live="polite">
+            {aiMessages.length === 0 && <div className="ai-empty"><strong>Hello! I'm your STARLINK AI assistant.</strong><span>Ask me to help with customer enquiries, business information, or preparing a response. I'll be clear when I don't have enough information.</span></div>}
+            {aiMessages.map((item, index) => <div className={item.role === "user" ? "ai-message user-message" : "ai-message assistant-message"} key={index}><small>{item.role === "user" ? "YOU" : "STARLINK AI"}</small><p>{item.content}</p></div>)}
+            {aiBusy && <div className="ai-typing">Preparing your answer…</div>}
+          </div>
+          <form className="ai-chat-form" onSubmit={sendAiMessage}><input value={aiInput} onChange={(e) => setAiInput(e.target.value)} maxLength={4000} placeholder="Ask something about your business…" aria-label="Message your AI assistant" /><button className="primary-button" disabled={aiBusy || !aiInput.trim() || !API_URL}>{aiBusy ? "Thinking…" : "Send"}</button></form>
+          <div className="ai-chat-footnote">AI-generated responses can be wrong. Verify important business decisions and customer commitments.</div>
+        </section>}
         <div className="section-heading modules-heading"><div><div className="eyebrow">THE TOOLKIT</div><h2>Coming online</h2></div><span className="muted-label">MVP development</span></div>
         <div className="module-grid">{[{ title: "AI receptionist", detail: "Answer common customer questions using approved business information." }, { title: "Customer leads", detail: "Organise enquiries and follow-up activities." }, { title: "Quotations", detail: "Prepare clear estimates for customers." }, { title: "Business insights", detail: "Understand enquiry trends and everyday activity." }].map((item, index) => <article className="module-card" key={item.title}><div className="module-top"><span className="module-number">0{index + 1}</span><span className="module-tag core">Planned</span></div><h3>{item.title}</h3><p>{item.detail}</p></article>)}</div>
         <footer><span>© 2026 STARLINK MASTERS</span><span>Built for Kenyan businesses · KES · Africa/Nairobi</span></footer>
