@@ -5,8 +5,8 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 APP_ENV = "development"
-ACCESS_TEAM_DOMAIN = "REPLACE_WITH_YOUR_TEAM.cloudflareaccess.com"
-ACCESS_AUD = "REPLACE_WITH_CLOUDFLARE_ACCESS_APPLICATION_AUD"
+SUPABASE_URL = "https://YOUR_PROJECT_REF.supabase.co"
+# Set ALLOWED_ORIGINS to the exact deployed frontend origin(s) before launch.
 
 [[d1_databases]]
 binding = "DB"
