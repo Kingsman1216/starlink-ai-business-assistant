@@ -92,6 +92,21 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function signInWithGitHub() {
+    if (!supabase) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const { error: authError } = await supabase.auth.signInWithOAuth({
+        provider: "github",
+        options: { redirectTo: window.location.origin },
+      });
+      if (authError) throw authError;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "GitHub sign-in failed.");
+      setBusy(false);
+    }
+  }
+
   async function createBusiness(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!session || !API_URL) return;
@@ -137,6 +152,10 @@ export default function App() {
         {mode !== "reset" && <label>Password<input type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" /></label>}
         <button className="primary-button auth-submit" disabled={busy}>{busy ? "Please wait…" : mode === "signup" ? "Create account" : mode === "reset" ? "Send reset link" : "Sign in"}</button>
       </form>
+      <div className="auth-divider"><span>OR</span></div>
+      <button type="button" className="github-button" onClick={signInWithGitHub} disabled={busy}>
+        <span className="github-mark" aria-hidden="true">GH</span> Continue with GitHub
+      </button>
       {message && <div className="auth-message">{message}</div>}
       {error && <div className="auth-error">{error}</div>}
       <div className="auth-links">
