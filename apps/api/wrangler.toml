@@ -5,7 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 APP_ENV = "development"
-SUPABASE_URL = "https://YOUR_PROJECT_REF.supabase.co"
+SUPABASE_URL = "https://jselkmlxicezmwkmetay.supabase.co"
 # Set ALLOWED_ORIGINS to the exact deployed frontend origin(s) before launch.
 
 [[d1_databases]]
