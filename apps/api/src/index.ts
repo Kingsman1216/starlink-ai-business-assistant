@@ -180,7 +180,7 @@ export default {
         ).bind(user.id).all();
         return json({ ok: true, tenants: result.results ?? [] }, 200, cors);
       } catch (error) {
-        return json({ ok: false, error: error instanceof Error ? error.message : "Authentication failed" }, 401, cors);
+        return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Internal server error" }, error instanceof AuthenticationError ? 401 : 500, cors);
       }
     }
 
