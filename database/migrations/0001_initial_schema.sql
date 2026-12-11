@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS users (
   email TEXT NOT NULL UNIQUE COLLATE NOCASE,
   full_name TEXT NOT NULL,
   phone_e164 TEXT,
+  auth_subject TEXT,
   status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
