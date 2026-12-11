@@ -3,8 +3,8 @@ export interface Env {
   APP_ENV?: string;
   ALLOWED_ORIGINS?: string;
   SUPABASE_URL: string;
-  OPENAI_API_KEY?: string;
-  OPENAI_MODEL?: string;
+  AI: Ai;
+  AI_MODEL?: string;
 }
 
 interface AuthClaims {
@@ -160,7 +160,6 @@ function slugify(value: string): string {
 }
 
 async function handleAiChat(request: Request, env: Env): Promise<Response> {
-  if (!env.OPENAI_API_KEY) return json({ ok: false, error: "AI service is not configured yet" }, 503);
   let user: Awaited<ReturnType<typeof resolveUser>>;
   try { user = await resolveUser(request, env); }
   catch (error) {
@@ -221,23 +220,26 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     { role: "user" as const, content: message },
   ];
 
-  const aiResponse = await fetch("https://api.openai.com/v1/chat/completions", {
-    method: "POST",
-    headers: { "authorization": "Bearer " + env.OPENAI_API_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ model: env.OPENAI_MODEL || "gpt-4.1-mini", messages, temperature: 0.3, max_tokens: 700 }),
-  });
-  if (!aiResponse.ok) {
-    const detail = await aiResponse.text();
-    return json({ ok: false, error: aiResponse.status === 429 ? "AI service is temporarily busy. Try again shortly." : "AI provider request failed", provider_status: aiResponse.status, detail: detail.slice(0, 300) }, 502);
+  const model = env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it";
+  let result: { choices?: { message?: { content?: string } }[]; model?: string };
+  try {
+    result = await env.AI.run(model, {
+      messages,
+      temperature: 0.3,
+      max_tokens: 700,
+      chat_template_kwargs: { enable_thinking: false },
+    }) as typeof result;
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : "Workers AI inference failed";
+    return json({ ok: false, error: "AI service is temporarily unavailable. Please try again shortly.", provider: "cloudflare_workers_ai", detail: detail.slice(0, 300) }, 502);
   }
-  const result = await aiResponse.json() as { choices?: { message?: { content?: string } }[]; model?: string };
   const answer = result.choices?.[0]?.message?.content?.trim();
   if (!answer) return json({ ok: false, error: "AI provider returned an empty response" }, 502);
 
   const assistantId = crypto.randomUUID();
   await env.DB.batch([
     env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, created_at) VALUES (?, ?, ?, 'customer', ?, ?)").bind(crypto.randomUUID(), tenantId, conversationId, message, now),
-    env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, ai_model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)").bind(assistantId, tenantId, conversationId, answer, result.model ?? env.OPENAI_MODEL ?? "gpt-4.1-mini", new Date().toISOString()),
+    env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, ai_model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)").bind(assistantId, tenantId, conversationId, answer, result.model ?? model, new Date().toISOString()),
     env.DB.prepare("UPDATE conversations SET updated_at = ? WHERE id = ? AND tenant_id = ?").bind(new Date().toISOString(), conversationId, tenantId),
     env.DB.prepare("INSERT INTO usage_events (id, tenant_id, event_type, quantity, metadata_json, created_at) VALUES (?, ?, 'ai_message', 1, ?, ?)").bind(crypto.randomUUID(), tenantId, JSON.stringify({ model: result.model ?? env.OPENAI_MODEL ?? "gpt-4.1-mini" }), new Date().toISOString()),
   ]);
