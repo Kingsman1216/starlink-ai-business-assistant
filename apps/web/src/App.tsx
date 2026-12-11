@@ -1,66 +1,176 @@
-import { useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import type { Session, User } from "@supabase/supabase-js";
+import { supabase, supabaseConfigured } from "./lib/supabase";
 
-const modules = [
-  { number: "01", title: "AI receptionist", detail: "Answer common customer questions using information your business approves.", tag: "Core MVP" },
-  { number: "02", title: "Customer leads", detail: "Keep enquiries organised and make follow-up easier.", tag: "Core MVP" },
-  { number: "03", title: "Quotations", detail: "Prepare clear, professional estimates for your customers.", tag: "Core MVP" },
-  { number: "04", title: "Business insights", detail: "Understand enquiry trends and everyday activity.", tag: "Next" },
-];
+type Tenant = { id: string; name: string; slug: string; status: string; role: string };
+type MeResponse = { ok: boolean; user?: { id: string; email: string; full_name: string }; tenants?: Tenant[]; error?: string };
+
+const API_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
 export default function App() {
-  const [active, setActive] = useState("Overview");
-  const [showDetails, setShowDetails] = useState(false);
+  const [session, setSession] = useState<Session | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [tenants, setTenants] = useState<Tenant[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [mode, setMode] = useState<"signin" | "signup" | "reset">("signin");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [businessName, setBusinessName] = useState("");
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
 
-  return (
-    <div className="app-shell">
-      <aside className="sidebar">
-        <a className="brand" href="#" aria-label="STARLINK AI home">
-          <span className="brand-mark">S</span>
-          <span><strong>STARLINK</strong><small>AI BUSINESS ASSISTANT</small></span>
-        </a>
-        <div className="workspace-label">WORKSPACE</div>
-        <nav className="side-nav" aria-label="Main navigation">
-          {["Overview", "AI receptionist", "Customers & leads", "Quotations", "Knowledge base", "Insights", "Settings"].map((item) => (
-            <button className={active === item ? "nav-item active" : "nav-item"} key={item} onClick={() => setActive(item)}>
-              <span className="nav-dot" />{item}
-            </button>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <div className="help-card"><span className="help-icon">?</span><strong>Need a hand?</strong><p>Your business assistant workspace is being prepared.</p></div>
-          <div className="account-row"><div className="avatar">SM</div><span><strong>STARLINK MASTERS</strong><small>Workspace owner</small></span><span className="more">···</span></div>
-        </div>
-      </aside>
+  async function loadWorkspace(activeSession: Session) {
+    if (!API_URL) {
+      setError("The application API URL has not been configured yet.");
+      return;
+    }
+    const response = await fetch(API_URL + "/v1/me", {
+      headers: { Authorization: "Bearer " + activeSession.access_token },
+    });
+    const data = await response.json() as MeResponse;
+    if (!response.ok || !data.ok) throw new Error(data.error ?? "Unable to load your workspace.");
+    setTenants(data.tenants ?? []);
+  }
 
-      <main className="main-area">
-        <header className="topbar">
-          <div className="mobile-brand"><span className="brand-mark">S</span><strong>STARLINK AI</strong></div>
-          <div className="breadcrumb">Workspace <span>/</span> {active}</div>
-          <div className="top-actions"><span className="status-pill"><i /> Foundation preview</span><button className="profile-button">SM</button></div>
-        </header>
+  useEffect(() => {
+    if (!supabase) {
+      setLoading(false);
+      return;
+    }
+    let alive = true;
+    supabase.auth.getSession().then(async ({ data }) => {
+      if (!alive) return;
+      setSession(data.session);
+      setUser(data.session?.user ?? null);
+      if (data.session) {
+        try { await loadWorkspace(data.session); }
+        catch (err) { setError(err instanceof Error ? err.message : "Unable to load workspace."); }
+      }
+      if (alive) setLoading(false);
+    });
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      setSession(nextSession);
+      setUser(nextSession?.user ?? null);
+      if (!nextSession) setTenants([]);
+      if (nextSession) {
+        window.setTimeout(() => {
+          loadWorkspace(nextSession).catch((err) => setError(err instanceof Error ? err.message : "Unable to load workspace."));
+        }, 0);
+      }
+    });
+    return () => { alive = false; listener.subscription.unsubscribe(); };
+  }, []);
 
-        <section className="content">
-          <div className="welcome-row">
-            <div><div className="eyebrow">YOUR BUSINESS, WORKING SMARTER</div><h1>Good business starts<br className="desktop-break" /> with a clear picture.</h1><p className="intro">One place to manage customer conversations, follow up leads and prepare quotations.</p></div>
-            <div className="welcome-art" aria-hidden="true"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-core">S<span>AI</span></div><div className="art-spark spark-one">✦</div><div className="art-spark spark-two">✧</div></div>
-          </div>
+  async function handleAuth(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!supabase) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      if (mode === "signup") {
+        const { data, error: authError } = await supabase.auth.signUp({
+          email: email.trim(),
+          password,
+          options: { emailRedirectTo: window.location.origin },
+        });
+        if (authError) throw authError;
+        if (!data.session) setMessage("Account created. Check your email to confirm your address, then sign in.");
+        else setMessage("Account created successfully.");
+      } else if (mode === "reset") {
+        const { error: authError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: window.location.origin,
+        });
+        if (authError) throw authError;
+        setMessage("If an account exists for that email, a password reset link has been sent.");
+      } else {
+        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        if (authError) throw authError;
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Authentication failed.");
+    } finally { setBusy(false); }
+  }
 
-          <div className="notice"><span className="notice-icon">i</span><span><strong>Foundation preview</strong> — this workspace is the starting interface. Customer data, sign-in and AI actions will be enabled in the next development stages.</span></div>
+  async function createBusiness(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!session || !API_URL) return;
+    setBusy(true); setError(""); setMessage("");
+    try {
+      const response = await fetch(API_URL + "/v1/tenants", {
+        method: "POST",
+        headers: { "content-type": "application/json", Authorization: "Bearer " + session.access_token },
+        body: JSON.stringify({ name: businessName.trim() }),
+      });
+      const data = await response.json() as { ok: boolean; tenant?: Tenant; error?: string };
+      if (!response.ok || !data.ok) throw new Error(data.error ?? "Unable to create business.");
+      setTenants((current) => [...current, data.tenant!]);
+      setBusinessName("");
+      setMessage("Your business workspace has been created.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to create business.");
+    } finally { setBusy(false); }
+  }
 
-          <div className="section-heading"><div><div className="eyebrow">YOUR WORKSPACE</div><h2>Business overview</h2></div><span className="muted-label">Setup in progress</span></div>
+  async function signOut() {
+    if (!supabase) return;
+    setBusy(true);
+    const { error: authError } = await supabase.auth.signOut();
+    setBusy(false);
+    if (authError) setError(authError.message);
+  }
 
-          <div className="setup-card">
-            <div className="setup-copy"><div className="setup-icon">✦</div><div><h3>Let's set up your business</h3><p>Add your business details and approved information so the assistant can represent your business accurately.</p><button className="primary-button" onClick={() => setShowDetails(!showDetails)}>{showDetails ? "Hide setup preview" : "Explore setup"} <span>→</span></button></div></div>
-            <div className="setup-progress"><div className="progress-ring"><span>0<small>%</small></span></div><span>Profile setup<br /><strong>Not started</strong></span></div>
-            {showDetails && <div className="setup-expanded"><strong>Planned setup steps</strong><ol><li>Business name and contact details</li><li>Products, services and operating hours</li><li>Approved FAQs, policies and pricing</li><li>Review and publish your AI receptionist</li></ol></div>}
-          </div>
+  if (!supabaseConfigured) {
+    return <main className="auth-page"><section className="auth-card"><Brand /><h1>Configuration required</h1><p>Add the Supabase project URL and publishable key to the web app environment before signing in.</p><p className="auth-help">Required: VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY and VITE_API_BASE_URL.</p></section></main>;
+  }
 
-          <div className="section-heading modules-heading"><div><div className="eyebrow">THE TOOLKIT</div><h2>Everything in one place</h2></div><span className="muted-label">MVP roadmap</span></div>
-          <div className="module-grid">{modules.map((module) => <article className="module-card" key={module.number}><div className="module-top"><span className="module-number">{module.number}</span><span className={module.tag === "Core MVP" ? "module-tag core" : "module-tag"}>{module.tag}</span></div><h3>{module.title}</h3><p>{module.detail}</p><span className="module-arrow">↗</span></article>)}</div>
+  if (loading) return <main className="auth-page"><section className="auth-card"><Brand /><p>Preparing your secure workspace…</p></section></main>;
 
-          <footer><span>© 2026 STARLINK MASTERS</span><span>Built for Kenyan businesses <b>·</b> KES · Africa/Nairobi</span></footer>
-        </section>
-      </main>
-    </div>
-  );
+  if (!session || !user) {
+    return <main className="auth-page"><section className="auth-card">
+      <Brand />
+      <div className="eyebrow">KENYA-FIRST BUSINESS PLATFORM</div>
+      <h1>{mode === "signup" ? "Create your account" : mode === "reset" ? "Reset your password" : "Welcome back"}</h1>
+      <p className="auth-intro">Manage customer enquiries, business knowledge and quotations in one workspace.</p>
+      <form className="auth-form" onSubmit={handleAuth}>
+        <label>Email address<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@business.co.ke" /></label>
+        {mode !== "reset" && <label>Password<input type="password" autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} placeholder="At least 8 characters" /></label>}
+        <button className="primary-button auth-submit" disabled={busy}>{busy ? "Please wait…" : mode === "signup" ? "Create account" : mode === "reset" ? "Send reset link" : "Sign in"}</button>
+      </form>
+      {message && <div className="auth-message">{message}</div>}
+      {error && <div className="auth-error">{error}</div>}
+      <div className="auth-links">
+        {mode === "signin" && <><button onClick={() => { setMode("signup"); setError(""); setMessage(""); }}>Create an account</button><button onClick={() => { setMode("reset"); setError(""); setMessage(""); }}>Forgot password?</button></>}
+        {mode !== "signin" && <button onClick={() => { setMode("signin"); setError(""); setMessage(""); }}>Back to sign in</button>}
+      </div>
+      <p className="auth-footnote">Secure sign-in powered by Supabase. Business records are stored separately in STARLINK MASTERS' Cloudflare platform.</p>
+    </section></main>;
+  }
+
+  return <div className="app-shell">
+    <aside className="sidebar">
+      <a className="brand" href="#"><span className="brand-mark">S</span><span><strong>STARLINK</strong><small>AI BUSINESS ASSISTANT</small></span></a>
+      <div className="workspace-label">WORKSPACE</div>
+      <nav className="side-nav" aria-label="Main navigation">
+        {["Overview", "AI receptionist", "Customers & leads", "Quotations", "Knowledge base", "Insights", "Settings"].map((item) => <div className={item === "Overview" ? "nav-item active" : "nav-item"} key={item}><span className="nav-dot" />{item}</div>)}
+      </nav>
+      <div className="sidebar-bottom"><div className="help-card"><span className="help-icon">?</span><strong>Need a hand?</strong><p>Your business assistant workspace is being prepared.</p></div><div className="account-row"><div className="avatar">{(user.email ?? "U").slice(0, 1).toUpperCase()}</div><span><strong>{user.email}</strong><small>Signed in</small></span></div></div>
+    </aside>
+    <main className="main-area">
+      <header className="topbar"><div className="mobile-brand"><span className="brand-mark">S</span><strong>STARLINK AI</strong></div><div className="breadcrumb">Workspace <span>/</span> Overview</div><div className="top-actions"><span className="status-pill"><i /> Connected</span><button className="profile-button" onClick={signOut} disabled={busy} title="Sign out">↗</button></div></header>
+      <section className="content">
+        <div className="welcome-row"><div><div className="eyebrow">YOUR BUSINESS, WORKING SMARTER</div><h1>Good business starts<br className="desktop-break" /> with a clear picture.</h1><p className="intro">One place to manage customer conversations, follow up leads and prepare quotations.</p></div><div className="welcome-art" aria-hidden="true"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-core">S<span>AI</span></div><div className="art-spark spark-one">✦</div><div className="art-spark spark-two">✧</div></div></div>
+        {error && <div className="auth-error">{error}</div>}{message && <div className="auth-message">{message}</div>}
+        <div className="notice"><span className="notice-icon">i</span><span><strong>Secure workspace</strong> — your identity is verified by Supabase and your business membership is checked by the Cloudflare API.</span></div>
+        <div className="section-heading"><div><div className="eyebrow">YOUR WORKSPACE</div><h2>Business overview</h2></div><span className="muted-label">{tenants.length} business workspace{tenants.length === 1 ? "" : "s"}</span></div>
+        {tenants.length === 0 ? <div className="setup-card setup-stack"><div className="setup-copy"><div className="setup-icon">✦</div><div><h3>Let's set up your business</h3><p>Create your first business workspace. You will become its owner.</p></div></div><form className="business-form" onSubmit={createBusiness}><label>Business or trading name<input required minLength={2} maxLength={100} value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="e.g. STARLINK MASTERS" /></label><button className="primary-button" disabled={busy || !API_URL}>{busy ? "Creating…" : "Create business workspace →"}</button></form></div> : <div className="tenant-list">{tenants.map((tenant) => <article className="tenant-card" key={tenant.id}><div className="setup-icon">S</div><div><h3>{tenant.name}</h3><p>{tenant.role} · {tenant.status}</p></div></article>)}</div>}
+        <div className="section-heading modules-heading"><div><div className="eyebrow">THE TOOLKIT</div><h2>Coming online</h2></div><span className="muted-label">MVP development</span></div>
+        <div className="module-grid">{[{ title: "AI receptionist", detail: "Answer common customer questions using approved business information." }, { title: "Customer leads", detail: "Organise enquiries and follow-up activities." }, { title: "Quotations", detail: "Prepare clear estimates for customers." }, { title: "Business insights", detail: "Understand enquiry trends and everyday activity." }].map((item, index) => <article className="module-card" key={item.title}><div className="module-top"><span className="module-number">0{index + 1}</span><span className="module-tag core">Planned</span></div><h3>{item.title}</h3><p>{item.detail}</p></article>)}</div>
+        <footer><span>© 2026 STARLINK MASTERS</span><span>Built for Kenyan businesses · KES · Africa/Nairobi</span></footer>
+      </section>
+    </main>
+  </div>;
+}
+
+function Brand() {
+  return <div className="auth-brand"><span className="brand-mark">S</span><span><strong>STARLINK MASTERS</strong><small>AI BUSINESS ASSISTANT</small></span></div>;
 }
