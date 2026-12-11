@@ -11,5 +11,5 @@ ACCESS_AUD = "REPLACE_WITH_CLOUDFLARE_ACCESS_APPLICATION_AUD"
 [[d1_databases]]
 binding = "DB"
 database_name = "starlink-ai-platform"
-database_id = "REPLACE_WITH_NEW_D1_DATABASE_ID"
+database_id = "44fdf159-3d20-47a4-8642-8bde3ab761db"
 migrations_dir = "../../database/migrations"
