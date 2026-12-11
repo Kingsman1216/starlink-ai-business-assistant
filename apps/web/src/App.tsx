@@ -24,6 +24,21 @@ export default function App() {
   const [aiMessages, setAiMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiConversationId, setAiConversationId] = useState("");
+  const [activeNav, setActiveNav] = useState("Overview");
+
+  function navigateTo(item: string) {
+    const targets: Record<string, string> = {
+      "Overview": "workspace-overview",
+      "AI receptionist": "ai-receptionist",
+      "Customers & leads": "module-1",
+      "Quotations": "module-2",
+      "Knowledge base": "knowledge-base",
+      "Insights": "module-3",
+      "Settings": "workspace-settings",
+    };
+    setActiveNav(item);
+    document.getElementById(targets[item] ?? "workspace-overview")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
 
 
   async function loadWorkspace(activeSession: Session) {
@@ -145,8 +160,11 @@ export default function App() {
         headers: { "content-type": "application/json", Authorization: "Bearer " + session.access_token },
         body: JSON.stringify({ tenant_id: tenantId, message: messageText, ...(aiConversationId ? { conversation_id: aiConversationId } : {}) }),
       });
-      const data = await response.json() as { ok: boolean; answer?: string; conversation_id?: string; error?: string };
-      if (!response.ok || !data.ok || !data.answer) throw new Error(data.error ?? "The AI assistant could not respond.");
+      const data = await response.json() as { ok: boolean; answer?: string; conversation_id?: string; error?: string; provider_status?: number; detail?: string };
+      if (!response.ok || !data.ok || !data.answer) {
+        const diagnostic = [data.error ?? "The AI assistant could not respond.", data.provider_status ? `Provider status: ${data.provider_status}.` : "", data.detail ?? ""].filter(Boolean).join(" ");
+        throw new Error(diagnostic);
+      }
       setAiConversationId(data.conversation_id ?? "");
       setAiMessages((items) => [...items, { role: "assistant", content: data.answer! }]);
     } catch (err) {
@@ -198,13 +216,13 @@ export default function App() {
       <a className="brand" href="#"><span className="brand-mark">S</span><span><strong>STARLINK</strong><small>AI BUSINESS ASSISTANT</small></span></a>
       <div className="workspace-label">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
-        {["Overview", "AI receptionist", "Customers & leads", "Quotations", "Knowledge base", "Insights", "Settings"].map((item) => item === "AI receptionist" ? <button type="button" className="nav-item" key={item} onClick={() => document.getElementById("ai-receptionist")?.scrollIntoView({ behavior: "smooth", block: "start" })}><span className="nav-dot" />{item}</button> : <div className={item === "Overview" ? "nav-item active" : "nav-item"} key={item}><span className="nav-dot" />{item}</div>)}
+        {["Overview", "AI receptionist", "Customers & leads", "Quotations", "Knowledge base", "Insights", "Settings"].map((item) => <button type="button" className={activeNav === item ? "nav-item active" : "nav-item"} key={item} onClick={() => navigateTo(item)}><span className="nav-dot" />{item}</button>)}
       </nav>
       <div className="sidebar-bottom"><div className="help-card"><span className="help-icon">?</span><strong>Need a hand?</strong><p>Your business assistant workspace is being prepared.</p></div><div className="account-row"><div className="avatar">{(user.email ?? "U").slice(0, 1).toUpperCase()}</div><span><strong>{user.email}</strong><small>Signed in</small></span></div></div>
     </aside>
     <main className="main-area">
       <header className="topbar"><div className="mobile-brand"><span className="brand-mark">S</span><strong>STARLINK AI</strong></div><div className="breadcrumb">Workspace <span>/</span> Overview</div><div className="top-actions"><span className="status-pill"><i /> Connected</span><button className="profile-button" onClick={signOut} disabled={busy} title="Sign out">↗</button></div></header>
-      <section className="content">
+      <section className="content" id="workspace-overview">
         <div className="welcome-row"><div><div className="eyebrow">YOUR BUSINESS, WORKING SMARTER</div><h1>Good business starts<br className="desktop-break" /> with a clear picture.</h1><p className="intro">One place to manage customer conversations, follow up leads and prepare quotations.</p></div><div className="welcome-art" aria-hidden="true"><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" /><div className="art-core">S<span>AI</span></div><div className="art-spark spark-one">✦</div><div className="art-spark spark-two">✧</div></div></div>
         {error && <div className="auth-error">{error}</div>}{message && <div className="auth-message">{message}</div>}
         <div className="notice"><span className="notice-icon">i</span><span><strong>Secure workspace</strong> — your identity is verified by Supabase and your business membership is checked by the Cloudflare API.</span></div>
@@ -221,7 +239,9 @@ export default function App() {
           <div className="ai-chat-footnote">AI-generated responses can be wrong. Verify important business decisions and customer commitments.</div>
         </section>}
         <div className="section-heading modules-heading"><div><div className="eyebrow">THE TOOLKIT</div><h2>Coming online</h2></div><span className="muted-label">MVP development</span></div>
-        <div className="module-grid">{[{ title: "AI receptionist", detail: "Answer common customer questions using approved business information." }, { title: "Customer leads", detail: "Organise enquiries and follow-up activities." }, { title: "Quotations", detail: "Prepare clear estimates for customers." }, { title: "Business insights", detail: "Understand enquiry trends and everyday activity." }].map((item, index) => <article className="module-card" key={item.title}><div className="module-top"><span className="module-number">0{index + 1}</span><span className="module-tag core">Planned</span></div><h3>{item.title}</h3><p>{item.detail}</p></article>)}</div>
+        <div className="module-grid">{[{ title: "AI receptionist", detail: "Answer common customer questions using approved business information." }, { title: "Customer leads", detail: "Organise enquiries and follow-up activities." }, { title: "Quotations", detail: "Prepare clear estimates for customers." }, { title: "Business insights", detail: "Understand enquiry trends and everyday activity." }].map((item, index) => <article id={`module-${index}`} className="module-card" key={item.title}><div className="module-top"><span className="module-number">0{index + 1}</span><span className="module-tag core">Planned</span></div><h3>{item.title}</h3><p>{item.detail}</p></article>)}</div>
+        <section id="knowledge-base" className="module-card secondary-module"><div className="module-top"><span className="module-number">05</span><span className="module-tag core">Coming soon</span></div><h3>Knowledge base</h3><p>Add approved business information, service details, pricing and frequently asked questions for the AI receptionist.</p></section>
+        <section id="workspace-settings" className="module-card secondary-module"><div className="module-top"><span className="module-number">06</span><span className="module-tag core">Workspace</span></div><h3>Settings</h3><p>Signed in as {user.email}. Manage your session using the sign-out control in the top-right corner.</p><button type="button" className="primary-button" onClick={signOut} disabled={busy}>{busy ? "Signing out…" : "Sign out"}</button></section>
         <footer><span>© 2026 STARLINK MASTERS</span><span>Built for Kenyan businesses · KES · Africa/Nairobi</span></footer>
       </section>
     </main>
