@@ -5,6 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 APP_ENV = "development"
+OPENAI_MODEL = "gpt-4.1-mini"
 SUPABASE_URL = "https://jselkmlxicezmwkmetay.supabase.co"
 # Set ALLOWED_ORIGINS to the exact deployed frontend origin(s) before launch.
 
