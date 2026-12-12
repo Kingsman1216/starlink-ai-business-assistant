@@ -37,6 +37,11 @@ export default function App() {
       "Settings": "workspace-settings",
     };
     setActiveNav(item);
+    if (["Customers & leads", "Quotations", "Knowledge base"].includes(item)) {
+      window.dispatchEvent(new CustomEvent("starlink-tools-tab", { detail: item === "Customers & leads" ? "leads" : item === "Quotations" ? "quotes" : "knowledge" }));
+      document.getElementById("business-tools")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      return;
+    }
     document.getElementById(targets[item] ?? "workspace-overview")?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
@@ -273,6 +278,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
     setLeads(l.leads??[]);setDocs(k.knowledge??[]);setQuotes(q.quotations??[]);
   }
   useEffect(()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to load records."));},[tenantId,token]);
+  useEffect(()=>{const handler=(event:Event)=>{const next=(event as CustomEvent<"leads"|"quotes"|"knowledge">).detail;if(next)setTab(next);};window.addEventListener("starlink-tools-tab",handler);return()=>window.removeEventListener("starlink-tools-tab",handler);},[]);
   async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations",body:unknown) {
     event.preventDefault();setBusy(true);setProblem("");setNotice("");
     try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":"Quotation created."); 
@@ -284,11 +290,11 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
   async function updateStatus(kind:"leads"|"knowledge",id:string,status:string) {
     setBusy(true);setProblem("");try{await request(kind+"/"+encodeURIComponent(id),"PATCH",{status});await refresh();setNotice("Status updated.");}catch(e){setProblem(e instanceof Error?e.message:"Unable to update.");}finally{setBusy(false);}
   }
-  return <section className="tools-section" id="module-1">
+  return <><section className="tools-section" id="business-tools">
     <div className="section-heading modules-heading"><div><div className="eyebrow">BUSINESS OPERATIONS</div><h2>Manage your business</h2></div><span className="muted-label">Live workspace records</span></div>
     <div className="tools-tabs">{([["leads","Customers & leads"],["quotes","Quotations"],["knowledge","Knowledge base"]] as const).map(([key,label])=><button key={key} className={tab===key?"tool-tab selected":"tool-tab"} onClick={()=>setTab(key)}>{label}</button>)}</div>
     {notice&&<div className="tool-notice">{notice}</div>}{problem&&<div className="auth-error">{problem}</div>}
-    {tab==="leads"&&<div className="tool-panel"><div><h3>Capture a customer enquiry</h3><p className="tool-subtitle">Record new prospects and track follow-up status.</p></div>
+    {tab==="leads"&&<div className="tool-panel" id="module-1"><div><h3>Capture a customer enquiry</h3><p className="tool-subtitle">Record new prospects and track follow-up status.</p></div>
       <form className="tool-form" onSubmit={e=>submit(e,"leads",{customer_name:customer,phone,email,notes})}>
         <label>Customer name<input required minLength={2} value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="Customer or contact name"/></label>
         <label>Phone number<input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="07xx xxx xxx"/></label>
@@ -299,7 +305,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
       <div className="records-heading"><h3>Recent leads</h3><span>{leads.length} records</span></div>
       {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
     </div>}
-    {tab==="quotes"&&<div className="tool-panel"><div><h3>Create a quotation</h3><p className="tool-subtitle">Prepare a simple estimate in Kenyan shillings.</p></div>
+    {tab==="quotes"&&<div className="tool-panel" id="module-2"><div><h3>Create a quotation</h3><p className="tool-subtitle">Prepare a simple estimate in Kenyan shillings.</p></div>
       <form className="tool-form" onSubmit={e=>submit(e,"quotations",{customer_name:quoteCustomer,phone:quotePhone,description,amount_kes:Number(amount)})}>
         <label>Customer name<input required minLength={2} value={quoteCustomer} onChange={e=>setQuoteCustomer(e.target.value)}/></label>
         <label>Phone number<input value={quotePhone} onChange={e=>setQuotePhone(e.target.value)} placeholder="Optional"/></label>
@@ -310,7 +316,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
       <div className="records-heading"><h3>Recent quotations</h3><span>{quotes.length} records</span></div>
       {quotes.length===0?<p className="empty-records">No quotations yet. Create your first estimate above.</p>:<div className="records-list">{quotes.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.quote_number} · {x.customer_name}</strong><small>{new Intl.NumberFormat("en-KE",{style:"currency",currency:"KES",maximumFractionDigits:0}).format(x.total_minor/100)} · {new Date(x.created_at).toLocaleDateString()}</small></div><span className="record-status">{x.status}</span></article>)}</div>}
     </div>}
-    {tab==="knowledge"&&<div className="tool-panel"><div><h3>Business knowledge</h3><p className="tool-subtitle">Only publish information that the AI receptionist is allowed to use.</p></div>
+    {tab==="knowledge"&&<div className="tool-panel" id="knowledge-base"><div><h3>Business knowledge</h3><p className="tool-subtitle">Only publish information that the AI receptionist is allowed to use.</p></div>
       <form className="tool-form" onSubmit={e=>submit(e,"knowledge",{title,content})}>
         <label className="wide-field">Document title<input required minLength={2} value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Services and opening hours"/></label>
         <label className="wide-field">Approved information<textarea required minLength={5} value={content} onChange={e=>setContent(e.target.value)} rows={5} placeholder="Write accurate service details, policies or frequently asked questions."/></label>
@@ -319,5 +325,5 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
       <div className="records-heading"><h3>Knowledge documents</h3><span>{docs.length} records</span></div>
       {docs.length===0?<p className="empty-records">No documents yet.</p>:<div className="records-list">{docs.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.title}</strong><small>{x.content.slice(0,170)}{x.content.length>170?"…":""}</small></div><select aria-label={"Publication status for "+x.title} value={x.status} disabled={busy} onChange={e=>updateStatus("knowledge",x.id,e.target.value)}>{["draft","published","archived"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
     </div>}
-  </section>;
+  </section><section className="tools-section" id="module-3"><div className="section-heading"><div><div className="eyebrow">WORKSPACE PERFORMANCE</div><h2>Insights</h2></div><span className="muted-label">Live record totals</span></div><div className="module-grid"><article className="module-card"><div className="module-top"><span className="module-number">01</span><span className="module-tag core">Customers</span></div><h3>{leads.length}</h3><p>Customer leads captured in this workspace.</p></article><article className="module-card"><div className="module-top"><span className="module-number">02</span><span className="module-tag core">Quotations</span></div><h3>{quotes.length}</h3><p>Quotations created for customers.</p></article><article className="module-card"><div className="module-top"><span className="module-number">03</span><span className="module-tag core">Knowledge</span></div><h3>{docs.filter(x=>x.status==="published").length}</h3><p>Published documents available to the AI receptionist.</p></article></div></section></>;
 }
