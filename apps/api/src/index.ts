@@ -337,6 +337,77 @@ export default {
       }
     }
 
+
+    const records = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/(leads|knowledge|quotations)$/);
+    if (records) {
+      try {
+        const user = await resolveUser(request, env);
+        const tenantId = decodeURIComponent(records[1]);
+        const kind = records[2];
+        const member = await env.DB.prepare("SELECT id, role FROM tenant_members WHERE tenant_id = ? AND user_id = ? AND status = 'active'").bind(tenantId, user.id).first<{id:string;role:string}>();
+        if (!member) return json({ok:false,error:"Workspace access denied"},403,cors);
+        if (request.method === "GET") {
+          const sql = kind === "leads"
+            ? "SELECT id,customer_name,phone,email,source,status,notes,created_at,updated_at FROM leads WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200"
+            : kind === "knowledge"
+              ? "SELECT id,title,content,source_type,status,created_at,updated_at FROM knowledge_documents WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT 200"
+              : "SELECT id,quote_number,customer_name,customer_phone,subtotal_minor,tax_minor,total_minor,status,valid_until,notes,created_at FROM quotations WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200";
+          const rows = await env.DB.prepare(sql).bind(tenantId).all();
+          return json({ok:true,[kind]:rows.results??[]},200,cors);
+        }
+        if (request.method !== "POST") return json({ok:false,error:"Method not allowed"},405,cors);
+        if (member.role === "viewer") return json({ok:false,error:"Insufficient workspace permissions"},403,cors);
+        const b = await request.json() as Record<string,unknown>;
+        const now = new Date().toISOString();
+        if (kind === "leads") {
+          const name = typeof b.customer_name === "string" ? b.customer_name.trim() : "";
+          if (name.length < 2 || name.length > 120) return json({ok:false,error:"Customer name must be 2–120 characters"},400,cors);
+          const id = crypto.randomUUID();
+          await env.DB.prepare("INSERT INTO leads (id,tenant_id,customer_name,phone,email,source,status,notes,created_at,updated_at) VALUES (?,?,?,?,?,'manual','new',?,?,?)")
+            .bind(id,tenantId,name,typeof b.phone==="string"?b.phone.slice(0,40):null,typeof b.email==="string"?b.email.slice(0,160):null,typeof b.notes==="string"?b.notes.slice(0,2000):null,now,now).run();
+          return json({ok:true,id},201,cors);
+        }
+        if (kind === "knowledge") {
+          const title = typeof b.title==="string"?b.title.trim():"";
+          const body = typeof b.content==="string"?b.content.trim():"";
+          if (title.length<2||title.length>160||body.length<5||body.length>12000) return json({ok:false,error:"Enter a title and content (5–12,000 characters)"},400,cors);
+          const id=crypto.randomUUID();
+          await env.DB.prepare("INSERT INTO knowledge_documents (id,tenant_id,title,content,source_type,status,created_by,created_at,updated_at) VALUES (?,?,?,?,'manual',?,?,?,?)")
+            .bind(id,tenantId,title,body,b.status==="published"?"published":"draft",member.id,now,now).run();
+          return json({ok:true,id},201,cors);
+        }
+        const customer=typeof b.customer_name==="string"?b.customer_name.trim():"";
+        const description=typeof b.description==="string"?b.description.trim():"";
+        const amount=Number(b.amount_kes);
+        if(customer.length<2||description.length<2||!Number.isSafeInteger(amount)||amount<0||amount>100000000) return json({ok:false,error:"Enter a customer, description and valid whole KES amount"},400,cors);
+        const id=crypto.randomUUID();
+        const number="SM-"+new Date().toISOString().slice(0,10).replace(/-/g,"")+"-"+crypto.randomUUID().slice(0,6).toUpperCase();
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO quotations (id,tenant_id,quote_number,customer_name,customer_phone,currency_code,subtotal_minor,tax_minor,total_minor,status,valid_until,notes,created_by,created_at,updated_at) VALUES (?,?,?,?,?,'KES',?,0,?,'draft',?,?,?,?,?)")
+            .bind(id,tenantId,number,customer,typeof b.phone==="string"?b.phone.slice(0,40):null,amount*100,amount*100,typeof b.valid_until==="string"?b.valid_until:null,typeof b.notes==="string"?b.notes.slice(0,2000):null,member.id,now,now),
+          env.DB.prepare("INSERT INTO quotation_items (id,tenant_id,quotation_id,description,quantity_milli,unit_price_minor,line_total_minor) VALUES (?,?,?, ?,1000,?,?)")
+            .bind(crypto.randomUUID(),tenantId,id,description,amount*100,amount*100)
+        ]);
+        return json({ok:true,id,quote_number:number},201,cors);
+      } catch(e) { return json({ok:false,error:e instanceof Error?e.message:"Request failed"},e instanceof AuthenticationError?401:500,cors); }
+    }
+    const patch = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/(leads|knowledge)\/([^/]+)$/);
+    if (patch && request.method === "PATCH") {
+      try {
+        const user=await resolveUser(request,env);
+        const tenantId=decodeURIComponent(patch[1]), kind=patch[2], id=decodeURIComponent(patch[3]);
+        const member=await env.DB.prepare("SELECT role FROM tenant_members WHERE tenant_id=? AND user_id=? AND status='active'").bind(tenantId,user.id).first<{role:string}>();
+        if(!member||member.role==="viewer") return json({ok:false,error:"Insufficient workspace permissions"},403,cors);
+        const b=await request.json() as {status?:unknown};
+        const allowed=kind==="leads"?["new","contacted","qualified","converted","lost"]:["draft","published","archived"];
+        if(typeof b.status!=="string"||!allowed.includes(b.status)) return json({ok:false,error:"Invalid status"},400,cors);
+        const table=kind==="leads"?"leads":"knowledge_documents";
+        const result=await env.DB.prepare("UPDATE "+table+" SET status=?,updated_at=? WHERE id=? AND tenant_id=?").bind(b.status,new Date().toISOString(),id,tenantId).run();
+        if(!result.meta.changes) return json({ok:false,error:"Record not found"},404,cors);
+        return json({ok:true},200,cors);
+      } catch(e) { return json({ok:false,error:e instanceof Error?e.message:"Update failed"},e instanceof AuthenticationError?401:500,cors); }
+    }
+
     return json({ ok: false, error: "Not found" }, 404, cors);
   },
 };
