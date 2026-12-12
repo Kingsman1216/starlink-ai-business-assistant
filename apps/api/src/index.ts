@@ -159,8 +159,17 @@ function slugify(value: string): string {
     .replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 42);
 }
 
+function normalizeKenyanPhone(value: string | null | undefined): string {
+  const digits = (value ?? "").replace(/\\D/g, "");
+  if (digits.startsWith("254") && digits.length === 12) return "+" + digits;
+  if (digits.startsWith("0") && digits.length === 10) return "+254" + digits.slice(1);
+  if (digits.startsWith("7") && digits.length === 9) return "+254" + digits;
+  if (digits.startsWith("1") && digits.length === 9) return "+254" + digits;
+  return "";
+}
+
 function extractLeadCandidate(messages: string[]): { name: string; phone: string; notes: string } | null {
-  const text = messages.join("\n").slice(-12000);
+  const text = messages.join("\\n").slice(-12000);
   // Stop name parsing at conversational words so "I'm Peter and my number..." stays "Peter".
   const nameMatch = text.match(/\b(?:my name is|i am|i'm|this is|call me)\s+([A-Za-z][A-Za-z'-]{1,39}(?:\s+(?!(?:and|my|phone|number|contact|from|with|the|a|an|i|we|you)\b)[A-Za-z][A-Za-z'-]{1,39}){0,2})/i);
   const phoneMatch = text.match(/(?:\+?254|0)[\s-]?(?:7\d|1\d)(?:[\s-]?\d){7}/);
@@ -270,10 +279,26 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     ];
     const candidate = extractLeadCandidate(customerMessages);
     if (candidate) {
-      const existingLead = await env.DB.prepare(
+      const capturedAt = new Date().toISOString();
+      // First reuse the lead already attached to this conversation.
+      let existingLead = await env.DB.prepare(
         "SELECT id FROM leads WHERE tenant_id = ? AND conversation_id = ? LIMIT 1",
       ).bind(tenantId, conversationId).first<{ id: string }>();
-      const capturedAt = new Date().toISOString();
+      if (!existingLead) {
+        existingLead = await env.DB.prepare(
+          "SELECT lead_id AS id FROM lead_conversations WHERE tenant_id = ? AND conversation_id = ? LIMIT 1",
+        ).bind(tenantId, conversationId).first<{ id: string }>();
+      }
+      // Reuse a customer's lead when a later conversation uses the same Kenyan phone.
+      if (!existingLead) {
+        const phoneLeads = await env.DB.prepare(
+          "SELECT id, phone FROM leads WHERE tenant_id = ? AND phone IS NOT NULL ORDER BY updated_at DESC LIMIT 500",
+        ).bind(tenantId).all<{ id: string; phone: string | null }>();
+        const matchingLead = (phoneLeads.results ?? []).find((lead) =>
+          normalizeKenyanPhone(lead.phone) === candidate.phone
+        );
+        if (matchingLead) existingLead = { id: matchingLead.id };
+      }
       if (existingLead) {
         leadId = existingLead.id;
         await env.DB.prepare(
@@ -285,6 +310,9 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
           "INSERT INTO leads (id, tenant_id, conversation_id, customer_name, phone, source, status, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, 'ai_receptionist', 'new', ?, ?, ?)",
         ).bind(leadId, tenantId, conversationId, candidate.name, candidate.phone, candidate.notes, capturedAt, capturedAt).run();
       }
+      await env.DB.prepare(
+        "INSERT INTO lead_conversations (tenant_id, lead_id, conversation_id, created_at) VALUES (?, ?, ?, ?) ON CONFLICT (tenant_id, conversation_id) DO NOTHING",
+      ).bind(tenantId, leadId, conversationId, capturedAt).run();
       await env.DB.prepare(
         "UPDATE conversations SET customer_name = ?, customer_phone = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
       ).bind(candidate.name, candidate.phone, capturedAt, conversationId, tenantId).run();
