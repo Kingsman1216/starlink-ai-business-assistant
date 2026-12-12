@@ -244,6 +244,10 @@ export default function App() {
     setAiInput("");
   }
 
+  useEffect(() => {
+    if (session && tenants[0]?.id) loadConversationList();
+  }, [session, tenants]);
+
   async function sendAiMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const messageText = aiInput.trim();
