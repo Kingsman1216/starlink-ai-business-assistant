@@ -9,6 +9,16 @@
   "scripts": {
     "dev:web": "npm run dev --workspace @starlink-ai/web",
     "build:web": "npm run build --workspace @starlink-ai/web",
-    "typecheck": "npm run typecheck --workspace @starlink-ai/api && npm run typecheck --workspace @starlink-ai/web"
+    "typecheck": "npm run typecheck --workspace @starlink-ai/api && npm run typecheck --workspace @starlink-ai/web",
+    "android:add": "cap add android",
+    "android:sync": "npm run build:web && cap sync android",
+    "android:debug": "npm run android:sync && cd android && ./gradlew assembleDebug"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.0.0"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.0.0",
+    "@capacitor/core": "^8.0.0"
   }
 }
