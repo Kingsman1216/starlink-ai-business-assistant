@@ -1,6 +1,9 @@
 name: Deploy STARLINK AI
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 
 permissions:
