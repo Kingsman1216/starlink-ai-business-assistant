@@ -161,7 +161,8 @@ function slugify(value: string): string {
 
 function extractLeadCandidate(messages: string[]): { name: string; phone: string; notes: string } | null {
   const text = messages.join("\n").slice(-12000);
-  const nameMatch = text.match(/\b(?:my name is|i'm|this is|call me)\s+([A-Za-z][A-Za-z'-]{1,39}(?:\s+[A-Za-z][A-Za-z'-]{1,39}){0,2})/i);
+  // Stop name parsing at conversational words so "I'm Peter and my number..." stays "Peter".
+  const nameMatch = text.match(/\b(?:my name is|i am|i'm|this is|call me)\s+([A-Za-z][A-Za-z'-]{1,39}(?:\s+(?!(?:and|my|phone|number|contact|from|with|the|a|an|i|we|you)\b)[A-Za-z][A-Za-z'-]{1,39}){0,2})/i);
   const phoneMatch = text.match(/(?:\+?254|0)[\s-]?(?:7\d|1\d)(?:[\s-]?\d){7}/);
   const hasService = /\b(laptop|computer|desktop|phone|mobile|printer|cctv|wifi|wi-fi|network|software|screen|battery|device)\b/i.test(text);
   const hasNeed = /\b(repair|fix|broken|slow|freez|not working|install|service|help|problem|issue|troubleshoot|replace|upgrade|support)\b/i.test(text);
