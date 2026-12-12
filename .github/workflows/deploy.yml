@@ -41,7 +41,7 @@ jobs:
           npx wrangler deploy
           --config apps/api/wrangler.toml
           --var APP_ENV:production
-          --var ALLOWED_ORIGINS:https://starlink-ai-business-assistant.pages.dev
+          --var ALLOWED_ORIGINS:https://starlink-ai-business-assistant.pages.dev,https://localhost
 
       - name: Build web application
         env:

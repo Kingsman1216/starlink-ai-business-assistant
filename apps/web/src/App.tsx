@@ -156,14 +156,14 @@ export default function App() {
         const { data, error: authError } = await supabase.auth.signUp({
           email: email.trim(),
           password,
-          options: { emailRedirectTo: window.location.origin },
+          options: { emailRedirectTo: "https://starlink-ai-business-assistant.pages.dev" },
         });
         if (authError) throw authError;
         if (!data.session) setMessage("Account created. Check your email to confirm your address, then sign in.");
         else setMessage("Account created successfully.");
       } else if (mode === "reset") {
         const { error: authError } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-          redirectTo: window.location.origin,
+          redirectTo: "https://starlink-ai-business-assistant.pages.dev",
         });
         if (authError) throw authError;
         setMessage("If an account exists for that email, a password reset link has been sent.");
@@ -182,7 +182,7 @@ export default function App() {
     try {
       const { error: authError } = await supabase.auth.signInWithOAuth({
         provider: "github",
-        options: { redirectTo: window.location.origin },
+        options: { redirectTo: "https://starlink-ai-business-assistant.pages.dev" },
       });
       if (authError) throw authError;
     } catch (err) {
