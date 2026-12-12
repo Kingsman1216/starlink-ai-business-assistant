@@ -165,13 +165,14 @@ export default function App() {
         headers: { "content-type": "application/json", Authorization: "Bearer " + session.access_token },
         body: JSON.stringify({ tenant_id: tenantId, message: messageText, ...(aiConversationId ? { conversation_id: aiConversationId } : {}) }),
       });
-      const data = await response.json() as { ok: boolean; answer?: string; conversation_id?: string; error?: string; provider_status?: number; detail?: string };
+      const data = await response.json() as { ok: boolean; answer?: string; conversation_id?: string; lead_captured?: boolean; error?: string; provider_status?: number; detail?: string };
       if (!response.ok || !data.ok || !data.answer) {
         const diagnostic = [data.error ?? "The AI assistant could not respond.", data.provider_status ? `Provider status: ${data.provider_status}.` : "", data.detail ?? ""].filter(Boolean).join(" ");
         throw new Error(diagnostic);
       }
       setAiConversationId(data.conversation_id ?? "");
       setAiMessages((items) => [...items, { role: "assistant", content: data.answer! }]);
+      if (data.lead_captured) window.dispatchEvent(new Event("starlink-refresh-leads"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI request failed.");
     } finally { setAiBusy(false); }
@@ -279,6 +280,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
   }
   useEffect(()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to load records."));},[tenantId,token]);
   useEffect(()=>{const handler=(event:Event)=>{const next=(event as CustomEvent<"leads"|"quotes"|"knowledge">).detail;if(next)setTab(next);};window.addEventListener("starlink-tools-tab",handler);return()=>window.removeEventListener("starlink-tools-tab",handler);},[]);
+  useEffect(()=>{const handler=()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to refresh leads."));};window.addEventListener("starlink-refresh-leads",handler);return()=>window.removeEventListener("starlink-refresh-leads",handler);},[tenantId,token]);
   async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations",body:unknown) {
     event.preventDefault();setBusy(true);setProblem("");setNotice("");
     try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":"Quotation created."); 
