@@ -20,7 +20,7 @@ WhatsApp Business Platform, M-Pesa subscriptions, file uploads, and Android pack
 - API: Cloudflare Workers, TypeScript.
 - Relational data: Cloudflare D1 (SQLite).
 - Object storage: Cloudflare R2 when document uploads are introduced.
-- AI: OpenAI API called from the Worker. The browser never receives the API key.
+- AI: Cloudflare Workers AI invoked from the Worker. Model selection is configured server-side; the browser does not receive provider credentials.
 - Mobile: Capacitor wrapper after the web application is stable.
 
 ## 3. Tenant isolation
