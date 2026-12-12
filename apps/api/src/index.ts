@@ -160,7 +160,7 @@ function slugify(value: string): string {
 }
 
 function normalizeKenyanPhone(value: string | null | undefined): string {
-  const digits = (value ?? "").replace(/\\D/g, "");
+  const digits = (value ?? "").replace(/\D/g, "");
   if (digits.startsWith("254") && digits.length === 12) return "+" + digits;
   if (digits.startsWith("0") && digits.length === 10) return "+254" + digits.slice(1);
   if (digits.startsWith("7") && digits.length === 9) return "+254" + digits;
@@ -169,7 +169,7 @@ function normalizeKenyanPhone(value: string | null | undefined): string {
 }
 
 function extractLeadCandidate(messages: string[]): { name: string; phone: string; notes: string } | null {
-  const text = messages.join("\\n").slice(-12000);
+  const text = messages.join("\n").slice(-12000);
   // Stop name parsing at conversational words so "I'm Peter and my number..." stays "Peter".
   const nameMatch = text.match(/\b(?:my name is|i am|i'm|this is|call me)\s+([A-Za-z][A-Za-z'-]{1,39}(?:\s+(?!(?:and|my|phone|number|contact|from|with|the|a|an|i|we|you)\b)[A-Za-z][A-Za-z'-]{1,39}){0,2})/i);
   const phoneMatch = text.match(/(?:\+?254|0)[\s-]?(?:7\d|1\d)(?:[\s-]?\d){7}/);
