@@ -81,6 +81,8 @@ export default function App() {
   const [aiMessages, setAiMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
   const [aiBusy, setAiBusy] = useState(false);
   const [aiConversationId, setAiConversationId] = useState("");
+  const [conversationList, setConversationList] = useState<{id:string;customer_name:string|null;customer_phone:string|null;channel:string;status:string;updated_at:string;last_message:string|null}[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
   const [activeNav, setActiveNav] = useState("Overview");
 
   function navigateTo(item: string) {
@@ -209,6 +211,39 @@ export default function App() {
     } finally { setBusy(false); }
   }
 
+  async function loadConversationList() {
+    if (!session || !API_URL || !tenants[0]?.id) return;
+    setHistoryBusy(true);
+    try {
+      const response = await fetch(API_URL + "/v1/tenants/" + encodeURIComponent(tenants[0].id) + "/conversations", {headers:{Authorization:"Bearer "+session.access_token}});
+      const data = await response.json() as {ok:boolean;conversations?:typeof conversationList;error?:string};
+      if (!response.ok || !data.ok) throw new Error(data.error ?? "Unable to load conversation history.");
+      setConversationList(data.conversations ?? []);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to load conversation history.");
+    } finally { setHistoryBusy(false); }
+  }
+
+  async function openConversation(id:string) {
+    if (!session || !API_URL || !tenants[0]?.id) return;
+    setHistoryBusy(true); setError("");
+    try {
+      const response = await fetch(API_URL + "/v1/tenants/" + encodeURIComponent(tenants[0].id) + "/conversations/" + encodeURIComponent(id) + "/messages", {headers:{Authorization:"Bearer "+session.access_token}});
+      const data = await response.json() as {ok:boolean;messages?:{sender_type:string;body:string}[];error?:string};
+      if (!response.ok || !data.ok) throw new Error(data.error ?? "Unable to open this conversation.");
+      setAiConversationId(id);
+      setAiMessages((data.messages ?? []).map(item=>({role:item.sender_type==="customer"?"user" as const:"assistant" as const,content:item.body})));
+      document.getElementById("ai-receptionist")?.scrollIntoView({behavior:"smooth",block:"start"});
+    } catch(err) { setError(err instanceof Error?err.message:"Unable to open conversation."); }
+    finally { setHistoryBusy(false); }
+  }
+
+  async function startNewConversation() {
+    setAiConversationId("");
+    setAiMessages([]);
+    setAiInput("");
+  }
+
   async function sendAiMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const messageText = aiInput.trim();
@@ -229,6 +264,7 @@ export default function App() {
       }
       setAiConversationId(data.conversation_id ?? "");
       setAiMessages((items) => [...items, { role: "assistant", content: data.answer! }]);
+      loadConversationList().catch(()=>{});
       if (data.lead_captured) window.dispatchEvent(new Event("starlink-refresh-leads"));
     } catch (err) {
       setError(err instanceof Error ? err.message : "AI request failed.");
@@ -293,6 +329,11 @@ export default function App() {
         {tenants.length === 0 ? <div className="setup-card setup-stack"><div className="setup-copy"><div className="setup-icon">✦</div><div><h3>Let's set up your business</h3><p>Create your first business workspace. You will become its owner.</p></div></div><form className="business-form" onSubmit={createBusiness}><label>Business or trading name<input required minLength={2} maxLength={100} value={businessName} onChange={(e) => setBusinessName(e.target.value)} placeholder="e.g. STARLINK MASTERS" /></label><button className="primary-button" disabled={busy || !API_URL}>{busy ? "Creating…" : "Create business workspace →"}</button></form></div> : <div className="tenant-list">{tenants.map((tenant) => <article className="tenant-card" key={tenant.id}><div className="setup-icon">S</div><div><h3>{tenant.name}</h3><p>{tenant.role} · {tenant.status}</p></div></article>)}</div>}
         {tenants.length > 0 && <section id="ai-receptionist" className="ai-chat-card">
           <div className="ai-chat-heading"><div><div className="eyebrow">YOUR AI BUSINESS ASSISTANT</div><h2>Ask your business assistant</h2><p>Get help using your business profile and approved knowledge.</p></div><span className="ai-live"><i /> AI workspace</span></div>
+          <div className="conversation-history">
+            <div className="records-heading"><h3>Recent conversations</h3><button type="button" className="tool-tab" onClick={startNewConversation}>New conversation</button></div>
+            <button type="button" className="tool-tab" onClick={loadConversationList} disabled={historyBusy}>{historyBusy?"Loading…":"Refresh history"}</button>
+            {conversationList.length===0?<p className="empty-records">Your saved conversations will appear here.</p>:<div className="records-list">{conversationList.map(item=><button type="button" key={item.id} className={aiConversationId===item.id?"record-row selected-conversation":"record-row"} onClick={()=>openConversation(item.id)} disabled={historyBusy}><span className="record-main"><strong>{item.customer_name||"Business assistant conversation"}</strong><small>{item.last_message||"No messages"} · {new Date(item.updated_at).toLocaleString()}</small></span><span className="record-status">{item.status}</span></button>)}</div>}
+          </div>
           <div className="ai-chat-messages" aria-live="polite">
             {aiMessages.length === 0 && <div className="ai-empty"><strong>Hello! I'm your STARLINK AI assistant.</strong><span>Ask me to help with customer enquiries, business information, or preparing a response. I'll be clear when I don't have enough information.</span></div>}
             {aiMessages.map((item, index) => <div className={item.role === "user" ? "ai-message user-message" : "ai-message assistant-message"} key={index}><small>{item.role === "user" ? "YOU" : "STARLINK AI"}</small>{item.role === "assistant" ? <MarkdownContent content={item.content} /> : <p>{item.content}</p>}</div>)}
