@@ -8,6 +8,63 @@ type MeResponse = { ok: boolean; user?: { id: string; email: string; full_name: 
 
 const API_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined)?.replace(/\/$/, "") ?? "";
 
+
+function renderInlineMarkdown(value: string) {
+  const pattern = /(\*\*[^*]+\*\*|__[^_]+__|\*[^*]+\*|_[^_]+_|\x60[^\x60]+\x60|\[[^\]]+\]\(https?:\/\/[^\s)]+\))/g;
+  return value.split(pattern).filter(Boolean).map((part, index) => {
+    if ((part.startsWith("**") && part.endsWith("**")) || (part.startsWith("__") && part.endsWith("__"))) return <strong key={index}>{part.slice(2, -2)}</strong>;
+    if ((part.startsWith("*") && part.endsWith("*")) || (part.startsWith("_") && part.endsWith("_"))) return <em key={index}>{part.slice(1, -1)}</em>;
+    if (part.charCodeAt(0) === 96 && part.charCodeAt(part.length - 1) === 96) return <code key={index}>{part.slice(1, -1)}</code>;
+    const link = part.match(/^\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)$/);
+    if (link) return <a key={index} href={link[2]} target="_blank" rel="noopener noreferrer">{link[1]}</a>;
+    return part;
+  });
+}
+
+function MarkdownContent({ content }: { content: string }) {
+  const lines = content.replace(/\r\n?/g, "\n").split("\n");
+  const blocks: React.ReactNode[] = [];
+  let paragraph: string[] = [];
+  let list: string[] = [];
+  let ordered = false;
+  const flushParagraph = () => {
+    if (paragraph.length) {
+      blocks.push(<p key={blocks.length}>{renderInlineMarkdown(paragraph.join(" "))}</p>);
+      paragraph = [];
+    }
+  };
+  const flushList = () => {
+    if (list.length) {
+      const items = list.map((item, i) => <li key={i}>{renderInlineMarkdown(item)}</li>);
+      blocks.push(ordered ? <ol key={blocks.length}>{items}</ol> : <ul key={blocks.length}>{items}</ul>);
+      list = [];
+    }
+  };
+  for (const raw of lines) {
+    const line = raw.trim();
+    if (!line) { flushParagraph(); flushList(); continue; }
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    const bullet = line.match(/^[-*+]\s+(.+)$/);
+    const number = line.match(/^\d+[.)]\s+(.+)$/);
+    if (heading) {
+      flushParagraph(); flushList();
+      const text = renderInlineMarkdown(heading[2]);
+      blocks.push(heading[1].length === 1 ? <h3 key={blocks.length}>{text}</h3> : heading[1].length === 2 ? <h4 key={blocks.length}>{text}</h4> : <h5 key={blocks.length}>{text}</h5>);
+    } else if (bullet || number) {
+      flushParagraph();
+      const nextOrdered = Boolean(number);
+      if (list.length && ordered !== nextOrdered) flushList();
+      ordered = nextOrdered;
+      list.push((bullet ?? number)![1]);
+    } else {
+      flushList();
+      paragraph.push(line);
+    }
+  }
+  flushParagraph(); flushList();
+  return <div className="markdown-content">{blocks}</div>;
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>(null);
   const [user, setUser] = useState<User | null>(null);
@@ -238,7 +295,7 @@ export default function App() {
           <div className="ai-chat-heading"><div><div className="eyebrow">YOUR AI BUSINESS ASSISTANT</div><h2>Ask your business assistant</h2><p>Get help using your business profile and approved knowledge.</p></div><span className="ai-live"><i /> AI workspace</span></div>
           <div className="ai-chat-messages" aria-live="polite">
             {aiMessages.length === 0 && <div className="ai-empty"><strong>Hello! I'm your STARLINK AI assistant.</strong><span>Ask me to help with customer enquiries, business information, or preparing a response. I'll be clear when I don't have enough information.</span></div>}
-            {aiMessages.map((item, index) => <div className={item.role === "user" ? "ai-message user-message" : "ai-message assistant-message"} key={index}><small>{item.role === "user" ? "YOU" : "STARLINK AI"}</small><p>{item.content}</p></div>)}
+            {aiMessages.map((item, index) => <div className={item.role === "user" ? "ai-message user-message" : "ai-message assistant-message"} key={index}><small>{item.role === "user" ? "YOU" : "STARLINK AI"}</small>{item.role === "assistant" ? <MarkdownContent content={item.content} /> : <p>{item.content}</p>}</div>)}
             {aiBusy && <div className="ai-typing">Preparing your answer…</div>}
           </div>
           <form className="ai-chat-form" onSubmit={sendAiMessage}><input value={aiInput} onChange={(e) => setAiInput(e.target.value)} maxLength={4000} placeholder="Ask something about your business…" aria-label="Message your AI assistant" /><button className="primary-button" disabled={aiBusy || !aiInput.trim() || !API_URL}>{aiBusy ? "Thinking…" : "Send"}</button></form>
