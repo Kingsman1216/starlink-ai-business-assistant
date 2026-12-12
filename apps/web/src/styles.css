@@ -136,3 +136,33 @@ footer b{padding:0 5px;color:#c1cad5}
 .ai-chat-form button{min-width:76px}
 .ai-chat-footnote{font-size:9px;color:#9aa5b4;margin-top:11px}
 @media(max-width:600px){.ai-chat-card{padding:16px}.ai-chat-heading{display:block}.ai-live{display:inline-block;margin-top:12px}.ai-message{max-width:95%}.ai-chat-form{gap:6px}.ai-chat-form button{min-width:62px}}
+
+
+/* Functional business workspace tools */
+.tools-section{margin:34px 0 26px;scroll-margin-top:22px}
+.tools-tabs{display:flex;gap:7px;flex-wrap:wrap;border-bottom:1px solid #e5ebf3;margin-bottom:14px}
+.tool-tab{border:0;background:transparent;color:#718198;padding:11px 14px;font:600 11px "DM Sans",sans-serif;border-bottom:2px solid transparent;cursor:pointer}
+.tool-tab.selected{color:#2168bd;border-bottom-color:#2168bd}
+.tool-panel{background:#fff;border:1px solid #e5ebf3;border-radius:12px;padding:21px;box-shadow:0 5px 20px #1c355008}
+.tool-panel h3{font-size:13px;margin:0 0 5px}
+.tool-subtitle{font-size:10px;color:#8492a5;margin:0 0 17px}
+.tool-form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;padding-bottom:20px;border-bottom:1px solid #edf1f6}
+.tool-form label{display:grid;gap:6px;font-size:10px;color:#53657e;font-weight:700}
+.tool-form input,.tool-form textarea{width:100%;border:1px solid #dce4ef;border-radius:7px;padding:10px 11px;font:11px "DM Sans",sans-serif;color:#263d5c;outline:none;min-width:0}
+.tool-form textarea{resize:vertical;min-height:75px;line-height:1.5}
+.tool-form input:focus,.tool-form textarea:focus{border-color:#4384d5;box-shadow:0 0 0 3px #4384d51a}
+.tool-form .wide-field{grid-column:1/-1}
+.tool-form button{justify-self:start;min-height:37px}
+.records-heading{display:flex;align-items:center;justify-content:space-between;margin:19px 0 9px}
+.records-heading h3{margin:0;font-size:12px}
+.records-heading span{font-size:9px;color:#8b99aa}
+.records-list{display:grid}
+.record-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:12px 0;border-top:1px solid #f0f3f7}
+.record-main{min-width:0;display:grid;gap:4px}
+.record-main strong{font-size:11px;color:#2a405e}
+.record-main small{font-size:9px;color:#8492a5;line-height:1.5;overflow-wrap:anywhere}
+.record-row select{max-width:135px;border:1px solid #dce4ef;border-radius:7px;padding:7px 8px;background:#fff;color:#50627b;font-size:9px;text-transform:capitalize}
+.record-status{background:#f1f5fa;color:#657791;border-radius:20px;padding:5px 9px;font-size:9px;text-transform:capitalize;white-space:nowrap}
+.empty-records{padding:17px;background:#f7f9fc;border-radius:8px;color:#8795a8;font-size:10px;margin:0}
+.tool-notice{background:#edf8f1;border:1px solid #d6efdf;color:#23643d;padding:10px 13px;border-radius:8px;font-size:10px;margin:10px 0}
+@media(max-width:600px){.tool-panel{padding:15px}.tool-form{grid-template-columns:1fr}.tool-form .wide-field{grid-column:auto}.tool-tab{padding:10px 8px;font-size:10px}.record-row{align-items:flex-start}.record-row select{max-width:112px}.tools-section{margin-top:28px}}
