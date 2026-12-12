@@ -166,3 +166,16 @@ footer b{padding:0 5px;color:#c1cad5}
 .empty-records{padding:17px;background:#f7f9fc;border-radius:8px;color:#8795a8;font-size:10px;margin:0}
 .tool-notice{background:#edf8f1;border:1px solid #d6efdf;color:#23643d;padding:10px 13px;border-radius:8px;font-size:10px;margin:10px 0}
 @media(max-width:600px){.tool-panel{padding:15px}.tool-form{grid-template-columns:1fr}.tool-form .wide-field{grid-column:auto}.tool-tab{padding:10px 8px;font-size:10px}.record-row{align-items:flex-start}.record-row select{max-width:112px}.tools-section{margin-top:28px}}
+
+/* Render assistant Markdown as formatted content rather than raw asterisks. */
+.markdown-content{font-size:inherit;line-height:1.7;overflow-wrap:anywhere}
+.markdown-content p{margin:0 0 8px}
+.markdown-content p:last-child{margin-bottom:0}
+.markdown-content h3,.markdown-content h4,.markdown-content h5{font:700 1.05em Manrope,sans-serif;color:inherit;margin:10px 0 5px}
+.markdown-content ul,.markdown-content ol{margin:5px 0 10px;padding-left:22px}
+.markdown-content li{padding-left:2px;margin:3px 0}
+.markdown-content strong{font-weight:700}
+.markdown-content em{font-style:italic}
+.markdown-content code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#e8edf4;padding:2px 5px;border-radius:4px;font-size:.92em}
+.markdown-content a{color:#2168bd;text-decoration:underline}
+.assistant-message .markdown-content h3,.assistant-message .markdown-content h4,.assistant-message .markdown-content h5{color:#263f60}
