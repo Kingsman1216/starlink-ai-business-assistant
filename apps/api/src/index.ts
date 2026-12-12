@@ -361,6 +361,41 @@ export default {
       return new Response(response.body, { status: response.status, headers });
     }
 
+    const conversationsRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/conversations$/);
+    if (conversationsRoute && request.method === "GET") {
+      try {
+        const user = await resolveUser(request, env);
+        const tenantId = decodeURIComponent(conversationsRoute[1]);
+        const member = await env.DB.prepare("SELECT id FROM tenant_members WHERE tenant_id = ? AND user_id = ? AND status = 'active'").bind(tenantId, user.id).first<{id:string}>();
+        if (!member) return json({ok:false,error:"Workspace access denied"},403,cors);
+        const rows = await env.DB.prepare(
+          "SELECT c.id,c.customer_name,c.customer_phone,c.channel,c.status,c.created_at,c.updated_at,(SELECT m.body FROM messages m WHERE m.tenant_id=c.tenant_id AND m.conversation_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message FROM conversations c WHERE c.tenant_id = ? ORDER BY c.updated_at DESC LIMIT 100"
+        ).bind(tenantId).all();
+        return json({ok:true,conversations:rows.results??[]},200,cors);
+      } catch(error) {
+        return json({ok:false,error:error instanceof AuthenticationError?error.message:"Unable to load conversations"},error instanceof AuthenticationError?401:500,cors);
+      }
+    }
+
+    const conversationMessagesRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/conversations\/([^/]+)\/messages$/);
+    if (conversationMessagesRoute && request.method === "GET") {
+      try {
+        const user = await resolveUser(request, env);
+        const tenantId = decodeURIComponent(conversationMessagesRoute[1]);
+        const conversationId = decodeURIComponent(conversationMessagesRoute[2]);
+        const member = await env.DB.prepare("SELECT id FROM tenant_members WHERE tenant_id = ? AND user_id = ? AND status = 'active'").bind(tenantId, user.id).first<{id:string}>();
+        if (!member) return json({ok:false,error:"Workspace access denied"},403,cors);
+        const conversation = await env.DB.prepare("SELECT id FROM conversations WHERE tenant_id = ? AND id = ?").bind(tenantId,conversationId).first<{id:string}>();
+        if (!conversation) return json({ok:false,error:"Conversation not found"},404,cors);
+        const rows = await env.DB.prepare(
+          "SELECT id,sender_type,body,created_at FROM (SELECT id,sender_type,body,created_at FROM messages WHERE tenant_id = ? AND conversation_id = ? ORDER BY created_at DESC LIMIT 100) ORDER BY created_at ASC"
+        ).bind(tenantId,conversationId).all();
+        return json({ok:true,messages:rows.results??[]},200,cors);
+      } catch(error) {
+        return json({ok:false,error:error instanceof AuthenticationError?error.message:"Unable to load messages"},error instanceof AuthenticationError?401:500,cors);
+      }
+    }
+
     if (url.pathname === "/v1") {
       return json({ ok: true, version: "v1", service: SERVICE }, 200, cors);
     }
