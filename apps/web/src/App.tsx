@@ -238,9 +238,7 @@ export default function App() {
           <form className="ai-chat-form" onSubmit={sendAiMessage}><input value={aiInput} onChange={(e) => setAiInput(e.target.value)} maxLength={4000} placeholder="Ask something about your business…" aria-label="Message your AI assistant" /><button className="primary-button" disabled={aiBusy || !aiInput.trim() || !API_URL}>{aiBusy ? "Thinking…" : "Send"}</button></form>
           <div className="ai-chat-footnote">AI-generated responses can be wrong. Verify important business decisions and customer commitments.</div>
         </section>}
-        <div className="section-heading modules-heading"><div><div className="eyebrow">THE TOOLKIT</div><h2>Coming online</h2></div><span className="muted-label">MVP development</span></div>
-        <div className="module-grid">{[{ title: "AI receptionist", detail: "Answer common customer questions using approved business information." }, { title: "Customer leads", detail: "Organise enquiries and follow-up activities." }, { title: "Quotations", detail: "Prepare clear estimates for customers." }, { title: "Business insights", detail: "Understand enquiry trends and everyday activity." }].map((item, index) => <article id={`module-${index}`} className="module-card" key={item.title}><div className="module-top"><span className="module-number">0{index + 1}</span><span className="module-tag core">Planned</span></div><h3>{item.title}</h3><p>{item.detail}</p></article>)}</div>
-        <section id="knowledge-base" className="module-card secondary-module"><div className="module-top"><span className="module-number">05</span><span className="module-tag core">Coming soon</span></div><h3>Knowledge base</h3><p>Add approved business information, service details, pricing and frequently asked questions for the AI receptionist.</p></section>
+        <WorkspaceTools apiUrl={API_URL} token={session.access_token} tenantId={tenants[0].id} />
         <section id="workspace-settings" className="module-card secondary-module"><div className="module-top"><span className="module-number">06</span><span className="module-tag core">Workspace</span></div><h3>Settings</h3><p>Signed in as {user.email}. Manage your session using the sign-out control in the top-right corner.</p><button type="button" className="primary-button" onClick={signOut} disabled={busy}>{busy ? "Signing out…" : "Sign out"}</button></section>
         <footer><span>© 2026 STARLINK MASTERS</span><span>Built for Kenyan businesses · KES · Africa/Nairobi</span></footer>
       </section>
@@ -250,4 +248,76 @@ export default function App() {
 
 function Brand() {
   return <div className="auth-brand"><span className="brand-mark">S</span><span><strong>STARLINK MASTERS</strong><small>AI BUSINESS ASSISTANT</small></span></div>;
+}
+
+
+type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;created_at:string};
+type KnowledgeDoc = {id:string;title:string;content:string;status:string;updated_at:string};
+type Quote = {id:string;quote_number:string;customer_name:string;customer_phone:string|null;total_minor:number;status:string;created_at:string};
+function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tenantId:string}) {
+  const [leads,setLeads]=useState<Lead[]>([]),[docs,setDocs]=useState<KnowledgeDoc[]>([]),[quotes,setQuotes]=useState<Quote[]>([]);
+  const [tab,setTab]=useState<"leads"|"quotes"|"knowledge">("leads");
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[problem,setProblem]=useState("");
+  const [customer,setCustomer]=useState(""),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[notes,setNotes]=useState("");
+  const [quoteCustomer,setQuoteCustomer]=useState(""),[quotePhone,setQuotePhone]=useState(""),[description,setDescription]=useState(""),[amount,setAmount]=useState("");
+  const [title,setTitle]=useState(""),[content,setContent]=useState("");
+  const base=apiUrl+"/v1/tenants/"+encodeURIComponent(tenantId);
+  async function request(path:string,method="GET",body?:unknown) {
+    const res=await fetch(base+"/"+path,{method,headers:{"content-type":"application/json",Authorization:"Bearer "+token},...(body?{body:JSON.stringify(body)}:{})});
+    const data=await res.json() as {ok:boolean;error?:string;leads?:Lead[];knowledge?:KnowledgeDoc[];quotations?:Quote[]};
+    if(!res.ok||!data.ok) throw new Error(data.error??"The request could not be completed.");
+    return data;
+  }
+  async function refresh() {
+    const [l,k,q]=await Promise.all([request("leads"),request("knowledge"),request("quotations")]);
+    setLeads(l.leads??[]);setDocs(k.knowledge??[]);setQuotes(q.quotations??[]);
+  }
+  useEffect(()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to load records."));},[tenantId,token]);
+  async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations",body:unknown) {
+    event.preventDefault();setBusy(true);setProblem("");setNotice("");
+    try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":"Quotation created."); 
+      if(kind==="leads"){setCustomer("");setPhone("");setEmail("");setNotes("");}
+      if(kind==="knowledge"){setTitle("");setContent("");}
+      if(kind==="quotations"){setQuoteCustomer("");setQuotePhone("");setDescription("");setAmount("");}
+    } catch(e){setProblem(e instanceof Error?e.message:"Unable to save.");} finally{setBusy(false);}
+  }
+  async function updateStatus(kind:"leads"|"knowledge",id:string,status:string) {
+    setBusy(true);setProblem("");try{await request(kind+"/"+encodeURIComponent(id),"PATCH",{status});await refresh();setNotice("Status updated.");}catch(e){setProblem(e instanceof Error?e.message:"Unable to update.");}finally{setBusy(false);}
+  }
+  return <section className="tools-section" id="module-1">
+    <div className="section-heading modules-heading"><div><div className="eyebrow">BUSINESS OPERATIONS</div><h2>Manage your business</h2></div><span className="muted-label">Live workspace records</span></div>
+    <div className="tools-tabs">{([["leads","Customers & leads"],["quotes","Quotations"],["knowledge","Knowledge base"]] as const).map(([key,label])=><button key={key} className={tab===key?"tool-tab selected":"tool-tab"} onClick={()=>setTab(key)}>{label}</button>)}</div>
+    {notice&&<div className="tool-notice">{notice}</div>}{problem&&<div className="auth-error">{problem}</div>}
+    {tab==="leads"&&<div className="tool-panel"><div><h3>Capture a customer enquiry</h3><p className="tool-subtitle">Record new prospects and track follow-up status.</p></div>
+      <form className="tool-form" onSubmit={e=>submit(e,"leads",{customer_name:customer,phone,email,notes})}>
+        <label>Customer name<input required minLength={2} value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="Customer or contact name"/></label>
+        <label>Phone number<input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="07xx xxx xxx"/></label>
+        <label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Optional email"/></label>
+        <label className="wide-field">Enquiry / notes<textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder="What does the customer need?"/></label>
+        <button className="primary-button" disabled={busy}>Save customer lead</button>
+      </form>
+      <div className="records-heading"><h3>Recent leads</h3><span>{leads.length} records</span></div>
+      {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
+    </div>}
+    {tab==="quotes"&&<div className="tool-panel"><div><h3>Create a quotation</h3><p className="tool-subtitle">Prepare a simple estimate in Kenyan shillings.</p></div>
+      <form className="tool-form" onSubmit={e=>submit(e,"quotations",{customer_name:quoteCustomer,phone:quotePhone,description,amount_kes:Number(amount)})}>
+        <label>Customer name<input required minLength={2} value={quoteCustomer} onChange={e=>setQuoteCustomer(e.target.value)}/></label>
+        <label>Phone number<input value={quotePhone} onChange={e=>setQuotePhone(e.target.value)} placeholder="Optional"/></label>
+        <label className="wide-field">Description of work / item<input required minLength={2} value={description} onChange={e=>setDescription(e.target.value)} placeholder="e.g. CCTV installation"/></label>
+        <label>Amount (KES)<input type="number" required min="0" step="1" value={amount} onChange={e=>setAmount(e.target.value)} placeholder="0"/></label>
+        <button className="primary-button" disabled={busy}>Create quotation</button>
+      </form>
+      <div className="records-heading"><h3>Recent quotations</h3><span>{quotes.length} records</span></div>
+      {quotes.length===0?<p className="empty-records">No quotations yet. Create your first estimate above.</p>:<div className="records-list">{quotes.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.quote_number} · {x.customer_name}</strong><small>{new Intl.NumberFormat("en-KE",{style:"currency",currency:"KES",maximumFractionDigits:0}).format(x.total_minor/100)} · {new Date(x.created_at).toLocaleDateString()}</small></div><span className="record-status">{x.status}</span></article>)}</div>}
+    </div>}
+    {tab==="knowledge"&&<div className="tool-panel"><div><h3>Business knowledge</h3><p className="tool-subtitle">Only publish information that the AI receptionist is allowed to use.</p></div>
+      <form className="tool-form" onSubmit={e=>submit(e,"knowledge",{title,content})}>
+        <label className="wide-field">Document title<input required minLength={2} value={title} onChange={e=>setTitle(e.target.value)} placeholder="e.g. Services and opening hours"/></label>
+        <label className="wide-field">Approved information<textarea required minLength={5} value={content} onChange={e=>setContent(e.target.value)} rows={5} placeholder="Write accurate service details, policies or frequently asked questions."/></label>
+        <button className="primary-button" disabled={busy}>Save as draft</button>
+      </form>
+      <div className="records-heading"><h3>Knowledge documents</h3><span>{docs.length} records</span></div>
+      {docs.length===0?<p className="empty-records">No documents yet.</p>:<div className="records-list">{docs.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.title}</strong><small>{x.content.slice(0,170)}{x.content.length>170?"…":""}</small></div><select aria-label={"Publication status for "+x.title} value={x.status} disabled={busy} onChange={e=>updateStatus("knowledge",x.id,e.target.value)}>{["draft","published","archived"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
+    </div>}
+  </section>;
 }
