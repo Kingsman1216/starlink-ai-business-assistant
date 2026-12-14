@@ -764,11 +764,18 @@ export default {
         const tenantId=decodeURIComponent(patch[1]), kind=patch[2], id=decodeURIComponent(patch[3]);
         const member=await env.DB.prepare("SELECT role FROM tenant_members WHERE tenant_id=? AND user_id=? AND status='active'").bind(tenantId,user.id).first<{role:string}>();
         if(!member||member.role==="viewer") return json({ok:false,error:"Insufficient workspace permissions"},403,cors);
-        const b=await request.json() as {status?:unknown};
+        const b=await request.json() as {status?:unknown;whatsapp_consent_status?:unknown};
+        const now=new Date().toISOString();
+        if(kind==="leads" && (b.whatsapp_consent_status==="granted" || b.whatsapp_consent_status==="revoked" || b.whatsapp_consent_status==="unknown")) {
+          const consent=b.whatsapp_consent_status;
+          const result=await env.DB.prepare("UPDATE leads SET whatsapp_consent_status=?,whatsapp_consent_at=?,whatsapp_consent_source='workspace_manual_update',updated_at=? WHERE id=? AND tenant_id=?").bind(consent,consent==="unknown"?null:now,now,id,tenantId).run();
+          if(!result.meta.changes) return json({ok:false,error:"Lead not found"},404,cors);
+          return json({ok:true},200,cors);
+        }
         const allowed=kind==="leads"?["new","contacted","qualified","converted","lost"]:["draft","published","archived"];
         if(typeof b.status!=="string"||!allowed.includes(b.status)) return json({ok:false,error:"Invalid status"},400,cors);
         const table=kind==="leads"?"leads":"knowledge_documents";
-        const result=await env.DB.prepare("UPDATE "+table+" SET status=?,updated_at=? WHERE id=? AND tenant_id=?").bind(b.status,new Date().toISOString(),id,tenantId).run();
+        const result=await env.DB.prepare("UPDATE "+table+" SET status=?,updated_at=? WHERE id=? AND tenant_id=?").bind(b.status,now,id,tenantId).run();
         if(!result.meta.changes) return json({ok:false,error:"Record not found"},404,cors);
         return json({ok:true},200,cors);
       } catch(e) { return json({ok:false,error:e instanceof Error?e.message:"Update failed"},e instanceof AuthenticationError?401:500,cors); }
