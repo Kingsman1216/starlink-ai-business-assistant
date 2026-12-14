@@ -179,3 +179,16 @@ footer b{padding:0 5px;color:#c1cad5}
 .markdown-content code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;background:#e8edf4;padding:2px 5px;border-radius:4px;font-size:.92em}
 .markdown-content a{color:#2168bd;text-decoration:underline}
 .assistant-message .markdown-content h3,.assistant-message .markdown-content h4,.assistant-message .markdown-content h5{color:#263f60}
+
+
+/* Image understanding in the AI chat */
+.ai-chat-form{align-items:center}
+.ai-chat-form .ai-attach-button{position:relative;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;height:43px;padding:0 12px;border:1px solid #dce4ef;border-radius:8px;background:#f7f9fc;color:#31577f;font:600 11px "DM Sans",sans-serif;cursor:pointer}
+.ai-chat-form .ai-attach-button:hover{border-color:#4384d5;background:#edf4fd}
+.ai-file-input{position:absolute!important;width:1px!important;height:1px!important;padding:0!important;margin:-1px!important;overflow:hidden!important;clip:rect(0,0,0,0)!important;white-space:nowrap!important;border:0!important}
+.ai-image-preview{display:flex;align-items:center;gap:10px;margin:12px 0;padding:9px 11px;border:1px solid #dce4ef;border-radius:9px;background:#f7f9fc;font-size:10px;color:#52657d}
+.ai-image-preview img{width:52px;height:52px;object-fit:cover;border-radius:6px}
+.ai-image-preview span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.ai-image-preview button{border:0;background:transparent;color:#a13b3b;font:600 10px "DM Sans",sans-serif;cursor:pointer}
+.ai-message-image{display:block;max-width:min(100%,280px);max-height:240px;object-fit:contain;border-radius:8px;margin:5px 0 9px}
+@media(max-width:600px){.ai-chat-form .ai-attach-button{padding:0 9px}.ai-chat-form input{font-size:11px}.ai-image-preview{max-width:100%}}
