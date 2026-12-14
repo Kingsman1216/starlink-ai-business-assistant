@@ -360,7 +360,7 @@ function Brand() {
 }
 
 
-type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;whatsapp_consent_status?:string;whatsapp_consent_at?:string|null;created_at:string};
+type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;whatsapp_consent_status?:string;whatsapp_consent_at?:string|null;whatsapp_consent_source?:string|null;created_at:string};
 type FollowUp = {id:string;lead_id:string|null;title:string;notes:string|null;due_at:string;status:string;customer_name?:string|null};
 type WorkspaceNotification = {id:string;notification_type:string;title:string;body:string;resource_type:string|null;resource_id:string|null;read_at:string|null;created_at:string};
 type KnowledgeDoc = {id:string;title:string;content:string;status:string;updated_at:string};
@@ -401,6 +401,12 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
       if(kind==="quotations"){setQuoteCustomer("");setQuotePhone("");setDescription("");setAmount("");}
     } catch(e){setProblem(e instanceof Error?e.message:"Unable to save.");} finally{setBusy(false);}
   }
+  async function updateWhatsAppConsent(id:string,status:string) {
+    setBusy(true);setProblem("");
+    try { await request("leads/"+encodeURIComponent(id),"PATCH",{whatsapp_consent_status:status}); await refresh(); setNotice("WhatsApp consent updated."); }
+    catch(e) { setProblem(e instanceof Error?e.message:"Unable to update consent."); }
+    finally { setBusy(false); }
+  }
   async function updateStatus(kind:"leads"|"knowledge"|"follow-ups",id:string,status:string) {
     setBusy(true);setProblem("");try{await request(kind+"/"+encodeURIComponent(id),"PATCH",{status});await refresh();setNotice("Status updated.");}catch(e){setProblem(e instanceof Error?e.message:"Unable to update.");}finally{setBusy(false);}
   }
@@ -417,7 +423,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
         <button className="primary-button" disabled={busy}>Save customer lead</button>
       </form>
       <div className="records-heading"><h3>Recent leads</h3><span>{leads.length} records</span></div>
-      {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""} · WhatsApp: {x.whatsapp_consent_status==="granted"?"Opted in":"No consent recorded"}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
+      {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""} · WhatsApp: {x.whatsapp_consent_status==="granted"?"Opted in":"No consent recorded"}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select><select aria-label={"WhatsApp consent for "+x.customer_name} value={x.whatsapp_consent_status??"unknown"} disabled={busy} onChange={e=>updateWhatsAppConsent(x.id,e.target.value)}><option value="unknown">WhatsApp: Unknown</option><option value="granted">WhatsApp: Opted in</option><option value="revoked">WhatsApp: Revoked</option></select></article>)}</div>}
     </div>}
 
     {tab==="followups"&&<div className="tool-panel" id="module-4"><div><h3>Plan customer follow-ups</h3><p className="tool-subtitle">Create reminders for calls, quotations and customer check-ins. These are workspace tasks; no message is sent automatically.</p></div>
