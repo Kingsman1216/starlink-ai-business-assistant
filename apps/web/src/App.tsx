@@ -362,10 +362,11 @@ function Brand() {
 
 type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;created_at:string};
 type FollowUp = {id:string;lead_id:string|null;title:string;notes:string|null;due_at:string;status:string;customer_name?:string|null};
+type WorkspaceNotification = {id:string;notification_type:string;title:string;body:string;resource_type:string|null;resource_id:string|null;read_at:string|null;created_at:string};
 type KnowledgeDoc = {id:string;title:string;content:string;status:string;updated_at:string};
 type Quote = {id:string;quote_number:string;customer_name:string;customer_phone:string|null;total_minor:number;status:string;created_at:string};
 function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tenantId:string}) {
-  const [leads,setLeads]=useState<Lead[]>([]),[docs,setDocs]=useState<KnowledgeDoc[]>([]),[quotes,setQuotes]=useState<Quote[]>([]),[followUps,setFollowUps]=useState<FollowUp[]>([]);
+  const [leads,setLeads]=useState<Lead[]>([]),[docs,setDocs]=useState<KnowledgeDoc[]>([]),[quotes,setQuotes]=useState<Quote[]>([]),[followUps,setFollowUps]=useState<FollowUp[]>([]),[notifications,setNotifications]=useState<WorkspaceNotification[]>([]);
   const [tab,setTab]=useState<"leads"|"quotes"|"knowledge"|"followups">("leads");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[problem,setProblem]=useState("");
   const [customer,setCustomer]=useState(""),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[notes,setNotes]=useState("");
@@ -376,17 +377,21 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
   const base=apiUrl+"/v1/tenants/"+encodeURIComponent(tenantId);
   async function request(path:string,method="GET",body?:unknown) {
     const res=await fetch(base+"/"+path,{method,headers:{"content-type":"application/json",Authorization:"Bearer "+token},...(body?{body:JSON.stringify(body)}:{})});
-    const data=await res.json() as {ok:boolean;error?:string;leads?:Lead[];knowledge?:KnowledgeDoc[];quotations?:Quote[];follow_ups?:FollowUp[]};
+    const data=await res.json() as {ok:boolean;error?:string;leads?:Lead[];knowledge?:KnowledgeDoc[];quotations?:Quote[];follow_ups?:FollowUp[];notifications?:WorkspaceNotification[]};
     if(!res.ok||!data.ok) throw new Error(data.error??"The request could not be completed.");
     return data;
   }
   async function refresh() {
-    const [l,k,q,f]=await Promise.all([request("leads"),request("knowledge"),request("quotations"),request("follow-ups")]);
-    setLeads(l.leads??[]);setDocs(k.knowledge??[]);setQuotes(q.quotations??[]);setFollowUps(f.follow_ups??[]);
+    const [l,k,q,f,n]=await Promise.all([request("leads"),request("knowledge"),request("quotations"),request("follow-ups"),request("notifications")]);
+    setLeads(l.leads??[]);setDocs(k.knowledge??[]);setQuotes(q.quotations??[]);setFollowUps(f.follow_ups??[]);setNotifications(n.notifications??[]);
   }
   useEffect(()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to load records."));},[tenantId,token]);
   useEffect(()=>{const handler=(event:Event)=>{const next=(event as CustomEvent<"leads"|"quotes"|"knowledge"|"followups">).detail;if(next)setTab(next);};window.addEventListener("starlink-tools-tab",handler);return()=>window.removeEventListener("starlink-tools-tab",handler);},[]);
   useEffect(()=>{const handler=()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to refresh leads."));};window.addEventListener("starlink-refresh-leads",handler);return()=>window.removeEventListener("starlink-refresh-leads",handler);},[tenantId,token]);
+  async function markNotificationRead(id:string) {
+    try { await request("notifications/"+encodeURIComponent(id),"PATCH",{read:true}); setNotifications(items=>items.map(item=>item.id===id?{...item,read_at:new Date().toISOString()}:item)); }
+    catch(e) { setProblem(e instanceof Error?e.message:"Unable to mark notification as read."); }
+  }
   async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations"|"follow-ups",body:unknown) {
     event.preventDefault();setBusy(true);setProblem("");setNotice("");
     try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":kind==="follow-ups"?"Follow-up reminder created.":"Quotation created."); 
@@ -423,6 +428,8 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
         <label className="wide-field">Notes<textarea value={followNotes} onChange={e=>setFollowNotes(e.target.value)} placeholder="What needs to be discussed or checked?"/></label>
         <button className="primary-button" disabled={busy}>Create follow-up reminder</button>
       </form>
+      <div className="records-heading"><h3>Workspace notifications</h3><span>{notifications.filter(x=>!x.read_at).length} unread</span></div>
+      {notifications.length===0?<p className="empty-records">No notifications yet. Reminders for open follow-up tasks due within 24 hours will appear here.</p>:<div className="records-list">{notifications.map(item=><article className="record-row" key={item.id}><div className="record-main"><strong>{item.title}</strong><small>{item.body} · {new Date(item.created_at).toLocaleString()}</small></div><span className="record-status">{item.read_at?"Read":"Unread"}</span>{!item.read_at&&<button type="button" className="tool-tab" onClick={()=>markNotificationRead(item.id)}>Mark read</button>}</article>)}</div>}
       <div className="records-heading"><h3>Follow-up schedule</h3><span>{followUps.filter(x=>x.status==="open").length} open · {followUps.filter(x=>x.status==="open"&&new Date(x.due_at).getTime()<Date.now()).length} overdue · {followUps.length} total</span></div>
       <div className="tools-tabs" role="group" aria-label="Filter follow-up reminders">{([["all","All"],["open","Open"],["overdue","Overdue"],["completed","Completed"]] as const).map(([value,label])=><button type="button" key={value} className={followFilter===value?"tool-tab selected":"tool-tab"} onClick={()=>setFollowFilter(value)}>{label}</button>)}</div>
       {followUps.length===0?<p className="empty-records">No follow-up reminders yet. Create one above.</p>:(()=>{const visible=followUps.filter(x=>followFilter==="all"?true:followFilter==="open"?x.status==="open":followFilter==="completed"?x.status==="completed":x.status==="open"&&new Date(x.due_at).getTime()<Date.now());return visible.length===0?<p className="empty-records">No reminders match this filter.</p>:<div className="records-list">{visible.map(x=>{const overdue=x.status==="open"&&new Date(x.due_at).getTime()<Date.now();return <article className="record-row" key={x.id}><div className="record-main"><strong>{x.title}</strong><small>{x.customer_name?x.customer_name+" · ":""}{new Date(x.due_at).toLocaleString()} {x.notes?" · "+x.notes:""}</small></div><span className="record-status">{overdue?"Overdue":x.status}</span><select aria-label={"Status for "+x.title} value={x.status} disabled={busy} onChange={e=>updateStatus("follow-ups",x.id,e.target.value)}>{["open","completed","cancelled"].map(v=><option key={v}>{v}</option>)}</select></article>})}</div>})()}
