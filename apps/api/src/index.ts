@@ -188,17 +188,26 @@ function extractLeadCandidate(messages: string[]): { name: string; phone: string
   return { name, phone, notes: text.slice(-2000) };
 }
 
-async function handleAiChat(request: Request, env: Env): Promise<Response> {
-  let user: Awaited<ReturnType<typeof resolveUser>>;
-  try { user = await resolveUser(request, env); }
-  catch (error) {
-    return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Authentication failed" }, 401);
+async function handleAiChat(request: Request, env: Env, publicMode = false): Promise<Response> {
+  let user: Awaited<ReturnType<typeof resolveUser>> | null = null;
+  if (!publicMode) {
+    try { user = await resolveUser(request, env); }
+    catch (error) {
+      return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Authentication failed" }, 401);
+    }
   }
 
   let body: { tenant_id?: unknown; message?: unknown; conversation_id?: unknown; image?: unknown; image_name?: unknown };
   try { body = await request.json() as typeof body; }
   catch { return json({ ok: false, error: "Invalid JSON body" }, 400); }
-  const tenantId = typeof body.tenant_id === "string" ? body.tenant_id : "";
+  let tenantId = typeof body.tenant_id === "string" ? body.tenant_id : "";
+  if (publicMode) {
+    const slug = typeof (body as { tenant_slug?: unknown }).tenant_slug === "string" ? (body as { tenant_slug: string }).tenant_slug : "";
+    if (slug !== "starlink-masters") return json({ ok: false, error: "Business assistant not found" }, 404);
+    const publicTenant = await env.DB.prepare("SELECT id FROM tenants WHERE lower(name) = lower('STARLINK MASTERS') AND status IN ('trial','active') LIMIT 1").first<{ id: string }>();
+    if (!publicTenant) return json({ ok: false, error: "Business assistant is temporarily unavailable" }, 503);
+    tenantId = publicTenant.id;
+  }
   const image = typeof body.image === "string" ? body.image : "";
   const imageName = typeof body.image_name === "string" ? body.image_name.replace(/[\r\n]/g, "").slice(0, 120) : "uploaded image";
   const message = typeof body.message === "string" ? body.message.trim() : "";
@@ -219,10 +228,12 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     }
   }
 
-  const membership = await env.DB.prepare(
-    "SELECT tm.id AS member_id, t.name FROM tenant_members tm JOIN tenants t ON t.id = tm.tenant_id WHERE tm.tenant_id = ? AND tm.user_id = ? AND tm.status = 'active' AND t.status IN ('trial','active') LIMIT 1",
-  ).bind(tenantId, user.id).first<{ member_id: string; name: string }>();
-  if (!membership) return json({ ok: false, error: "You do not have access to this business workspace" }, 403);
+  if (!publicMode) {
+    const membership = await env.DB.prepare(
+      "SELECT tm.id AS member_id, t.name FROM tenant_members tm JOIN tenants t ON t.id = tm.tenant_id WHERE tm.tenant_id = ? AND tm.user_id = ? AND tm.status = 'active' AND t.status IN ('trial','active') LIMIT 1",
+    ).bind(tenantId, user!.id).first<{ member_id: string; name: string }>();
+    if (!membership) return json({ ok: false, error: "You do not have access to this business workspace" }, 403);
+  }
 
   const profile = await env.DB.prepare(
     "SELECT trading_name, business_category, description, public_phone, public_email, physical_address, business_hours_json FROM business_profiles WHERE tenant_id = ? LIMIT 1",
@@ -238,9 +249,9 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
 
   const conversationId = typeof body.conversation_id === "string" ? body.conversation_id : crypto.randomUUID();
   const existing = await env.DB.prepare(
-    "SELECT id FROM conversations WHERE id = ? AND tenant_id = ? LIMIT 1",
-  ).bind(conversationId, tenantId).first<{ id: string }>();
-  if (body.conversation_id && !existing) return json({ ok: false, error: "Conversation not found in this workspace" }, 404);
+    "SELECT id, channel FROM conversations WHERE id = ? AND tenant_id = ? LIMIT 1",
+  ).bind(conversationId, tenantId).first<{ id: string; channel: string }>();
+  if (body.conversation_id && (!existing || (publicMode && existing.channel !== "web"))) return json({ ok: false, error: "Conversation not found in this workspace" }, 404);
 
   const now = new Date().toISOString();
   if (!existing) {
@@ -631,8 +642,8 @@ export default {
       }
     }
 
-    if (url.pathname === "/v1/ai/chat" && request.method === "POST") {
-      const response = await handleAiChat(request, env);
+    if ((url.pathname === "/v1/ai/chat" || url.pathname === "/public/ai/chat") && request.method === "POST") {
+      const response = await handleAiChat(request, env, url.pathname === "/public/ai/chat");
       const headers = new Headers(response.headers);
       for (const [key, value] of Object.entries(cors)) headers.set(key, String(value));
       return new Response(response.body, { status: response.status, headers });
