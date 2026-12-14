@@ -195,13 +195,28 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Authentication failed" }, 401);
   }
 
-  let body: { tenant_id?: unknown; message?: unknown; conversation_id?: unknown };
+  let body: { tenant_id?: unknown; message?: unknown; conversation_id?: unknown; image?: unknown; image_name?: unknown };
   try { body = await request.json() as typeof body; }
   catch { return json({ ok: false, error: "Invalid JSON body" }, 400); }
   const tenantId = typeof body.tenant_id === "string" ? body.tenant_id : "";
+  const image = typeof body.image === "string" ? body.image : "";
+  const imageName = typeof body.image_name === "string" ? body.image_name.replace(/[\\r\\n]/g, "").slice(0, 120) : "uploaded image";
   const message = typeof body.message === "string" ? body.message.trim() : "";
-  if (!tenantId || message.length < 1 || message.length > 4000) {
-    return json({ ok: false, error: "A business workspace and a message of 1–4000 characters are required" }, 400);
+  if (!tenantId || (!message && !image) || message.length > 4000) {
+    return json({ ok: false, error: "A business workspace and a message (up to 4,000 characters) or image are required" }, 400);
+  }
+  if (image) {
+    if (!/^data:image\\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)) {
+      return json({ ok: false, error: "Use a JPEG, PNG or WebP image." }, 400);
+    }
+    try {
+      const encoded = image.slice(image.indexOf(",") + 1);
+      if (encoded.length > 5_600_000 || atob(encoded).length > 4 * 1024 * 1024) {
+        return json({ ok: false, error: "Images must be 4 MB or smaller." }, 413);
+      }
+    } catch {
+      return json({ ok: false, error: "The uploaded image is invalid." }, 400);
+    }
   }
 
   const membership = await env.DB.prepare(
@@ -249,28 +264,51 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     { role: "user" as const, content: message },
   ];
 
-  const model = env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it";
-  let result: { choices?: { message?: { content?: string } }[]; model?: string };
+  const textModel = env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it";
+  const visionModel = "@cf/moondream/moondream3.1-9B-A2B";
+  let result: { choices?: { message?: { content?: string } }[]; model?: string; answer?: string };
+  let model = textModel;
   try {
-    result = await env.AI.run(model, {
-      messages,
-      temperature: 0.3,
-      max_tokens: 700,
-      chat_template_kwargs: { enable_thinking: false },
-    }) as typeof result;
+    if (image) {
+      model = visionModel;
+      const recentHistory = (history.results ?? []).slice(0, 6).reverse()
+        .map((item) => (item.sender_type === "assistant" ? "Assistant: " : "Customer: ") + item.body)
+        .join("\\n");
+      const question = [
+        systemPrompt,
+        recentHistory ? "RECENT CONVERSATION (context only):\\n" + recentHistory : "",
+        "The customer attached an image named " + imageName + ". Inspect the image carefully. Describe only what is visibly supported. If it is a document or receipt, transcribe legible text and clearly mark uncertain characters. If it shows a device or fault, explain likely causes without claiming certainty or recommending unsafe repairs.",
+        "CUSTOMER QUESTION: " + (message || "Please analyse this image and explain what you can identify."),
+      ].filter(Boolean).join("\\n\\n");
+      result = await env.AI.run(visionModel, {
+        task: "query",
+        image,
+        question,
+        reasoning: false,
+        temperature: 0.2,
+        max_tokens: 1200,
+      }) as typeof result;
+    } else {
+      result = await env.AI.run(textModel, {
+        messages,
+        temperature: 0.3,
+        max_tokens: 700,
+        chat_template_kwargs: { enable_thinking: false },
+      }) as typeof result;
+    }
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Workers AI inference failed";
     return json({ ok: false, error: "AI service is temporarily unavailable. Please try again shortly.", provider: "cloudflare_workers_ai", detail: detail.slice(0, 300) }, 502);
   }
-  const answer = result.choices?.[0]?.message?.content?.trim();
+  const answer = (image ? result.answer : result.choices?.[0]?.message?.content)?.trim();
   if (!answer) return json({ ok: false, error: "AI provider returned an empty response" }, 502);
 
   const assistantId = crypto.randomUUID();
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, created_at) VALUES (?, ?, ?, 'customer', ?, ?)").bind(crypto.randomUUID(), tenantId, conversationId, message, now),
+    env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, created_at) VALUES (?, ?, ?, 'customer', ?, ?)").bind(crypto.randomUUID(), tenantId, conversationId, image ? (message || "Please analyse the attached image.") + "\\n[Image attached: " + imageName + "]" : message, now),
     env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, ai_model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)").bind(assistantId, tenantId, conversationId, answer, result.model ?? model, new Date().toISOString()),
     env.DB.prepare("UPDATE conversations SET updated_at = ? WHERE id = ? AND tenant_id = ?").bind(new Date().toISOString(), conversationId, tenantId),
-    env.DB.prepare("INSERT INTO usage_events (id, tenant_id, event_type, quantity, metadata_json, created_at) VALUES (?, ?, 'ai_message', 1, ?, ?)").bind(crypto.randomUUID(), tenantId, JSON.stringify({ model: result.model ?? env.AI_MODEL ?? "@cf/google/gemma-4-26b-a4b-it" }), new Date().toISOString()),
+    env.DB.prepare("INSERT INTO usage_events (id, tenant_id, event_type, quantity, metadata_json, created_at) VALUES (?, ?, 'ai_message', 1, ?, ?)").bind(crypto.randomUUID(), tenantId, JSON.stringify({ model: result.model ?? model, input_type: image ? "image" : "text" }), new Date().toISOString()),
   ]);
 
   // Capture only when a customer has explicitly identified themselves, supplied
@@ -338,7 +376,7 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
     answer: finalAnswer,
     lead_captured: leadCaptured,
     lead_id: leadId,
-    model: result.model ?? env.AI_MODEL ?? "@cf/google/gemma-4-26b-a4b-it",
+    model: result.model ?? model,
   });
 }
 
