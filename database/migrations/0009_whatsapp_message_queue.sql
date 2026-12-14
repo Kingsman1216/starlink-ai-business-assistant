@@ -21,7 +21,7 @@ CREATE TABLE IF NOT EXISTS whatsapp_message_queue (
   updated_at TEXT NOT NULL,
   UNIQUE (tenant_id, idempotency_key),
   UNIQUE (tenant_id, id),
-  FOREIGN KEY (tenant_id) REFERENCES tenants(tenant_id) ON DELETE CASCADE,
+  FOREIGN KEY (tenant_id) REFERENCES tenants(id) ON DELETE CASCADE,
   FOREIGN KEY (tenant_id, lead_id) REFERENCES leads(tenant_id, id),
   FOREIGN KEY (tenant_id, created_by) REFERENCES tenant_members(tenant_id, id),
   FOREIGN KEY (tenant_id, approved_by) REFERENCES tenant_members(tenant_id, id)
