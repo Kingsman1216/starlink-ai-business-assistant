@@ -277,28 +277,76 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
 
   const textModel = env.AI_MODEL || "@cf/google/gemma-4-26b-a4b-it";
   const visionModel = "@cf/moondream/moondream3.1-9B-A2B";
-  let result: { choices?: { message?: { content?: string } }[]; model?: string; answer?: string };
+  let result: {
+    choices?: { message?: { content?: string } }[];
+    model?: string;
+    answer?: string | null;
+    caption?: string | null;
+    finish_reason?: string;
+    metrics?: { input_tokens?: number; output_tokens?: number };
+  };
   let model = textModel;
+  let answer = "";
   try {
     if (image) {
       model = visionModel;
       const recentHistory = (history.results ?? []).slice(0, 6).reverse()
         .map((item) => (item.sender_type === "assistant" ? "Assistant: " : "Customer: ") + item.body)
-        .join("\\n");
+        .join("\n");
       const question = [
-        systemPrompt,
-        recentHistory ? "RECENT CONVERSATION (context only):\\n" + recentHistory : "",
-        "The customer attached an image named " + imageName + ". Inspect the image carefully. Describe only what is visibly supported. If it is a document or receipt, transcribe legible text and clearly mark uncertain characters. If it shows a device or fault, explain likely causes without claiming certainty or recommending unsafe repairs.",
+        "You are STARLINK AI, a Kenyan phone and computer support assistant. Inspect the attached image and answer the customer's question. Describe only visible evidence; distinguish observations from possible causes. Do not claim hidden/internal damage is confirmed. For documents, transcribe only legible text and mark uncertainty. Avoid unsafe repair instructions.",
+        recentHistory ? "RECENT CONVERSATION (context only):\n" + recentHistory : "",
+        "Image filename: " + imageName,
         "CUSTOMER QUESTION: " + (message || "Please analyse this image and explain what you can identify."),
-      ].filter(Boolean).join("\\n\\n");
-      result = await env.AI.run(visionModel, {
-        task: "query",
-        image,
-        question,
-        reasoning: false,
-        temperature: 0.2,
-        max_tokens: 1200,
-      }) as typeof result;
+      ].filter(Boolean).join("\n\n");
+      const runVision = async (task: "query" | "caption", prompt?: string) =>
+        await env.AI.run(visionModel, {
+          task,
+          image,
+          ...(task === "query" ? { question: prompt || "Describe the visible contents of this image and identify any apparent device damage or fault. State uncertainty clearly." } : { caption_length: "long" }),
+          reasoning: false,
+          temperature: 0.2,
+          max_tokens: 1200,
+        }) as typeof result;
+
+      // A transient empty answer should not become a customer-facing failure.
+      result = await runVision("query", question);
+      answer = typeof result.answer === "string" ? result.answer.trim() : "";
+      if (!answer) {
+        console.warn("Workers AI vision query returned no answer; retrying", {
+          model: result.model ?? visionModel,
+          finish_reason: result.finish_reason ?? null,
+          metrics: result.metrics ?? null,
+          response_keys: Object.keys(result ?? {}),
+        });
+        result = await runVision("query",
+          "What can you directly see in this image? If it is a phone or computer, describe visible condition or damage. Give a concise, cautious assessment.");
+        answer = typeof result.answer === "string" ? result.answer.trim() : "";
+      }
+      // Caption is a last-resort visual fallback; it still provides useful image feedback.
+      if (!answer) {
+        result = await runVision("caption");
+        answer = typeof result.caption === "string" ? result.caption.trim() : "";
+      }
+      if (!answer) {
+        console.error("Workers AI vision returned no usable query answer or caption", {
+          model: result.model ?? visionModel,
+          finish_reason: result.finish_reason ?? null,
+          metrics: result.metrics ?? null,
+          response_keys: Object.keys(result ?? {}),
+        });
+        return json({
+          ok: false,
+          error: "The photo was received, but image analysis did not return a usable result. Please try a clearer, well-lit photo or describe the problem in text.",
+          provider: "cloudflare_workers_ai",
+          diagnostic: {
+            model: result.model ?? visionModel,
+            finish_reason: result.finish_reason ?? null,
+            metrics: result.metrics ?? null,
+            response_keys: Object.keys(result ?? {}),
+          },
+        }, 502);
+      }
     } else {
       result = await env.AI.run(textModel, {
         messages,
@@ -306,13 +354,27 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
         max_tokens: 700,
         chat_template_kwargs: { enable_thinking: false },
       }) as typeof result;
+      answer = typeof result.choices?.[0]?.message?.content === "string"
+        ? result.choices[0].message.content.trim()
+        : "";
     }
   } catch (error) {
     const detail = error instanceof Error ? error.message : "Workers AI inference failed";
-    return json({ ok: false, error: "AI service is temporarily unavailable. Please try again shortly.", provider: "cloudflare_workers_ai", detail: detail.slice(0, 300) }, 502);
+    console.error("Workers AI inference failed", { model, hasImage: Boolean(image), detail: detail.slice(0, 300) });
+    return json({ ok: false, error: image
+      ? "We received your photo but could not analyse it right now. Please try again shortly or describe the problem in text."
+      : "AI service is temporarily unavailable. Please try again shortly.",
+      provider: "cloudflare_workers_ai", detail: detail.slice(0, 300) }, 502);
   }
-  const answer = (image ? result.answer : result.choices?.[0]?.message?.content)?.trim();
-  if (!answer) return json({ ok: false, error: "AI provider returned an empty response" }, 502);
+  if (!answer) {
+    console.error("Workers AI returned an empty text response", {
+      model: result.model ?? model,
+      finish_reason: result.finish_reason ?? null,
+      metrics: result.metrics ?? null,
+      response_keys: Object.keys(result ?? {}),
+    });
+    return json({ ok: false, error: "The AI service returned an empty response. Please try again or describe the problem in different words." }, 502);
+  }
 
   const assistantId = crypto.randomUUID();
   await env.DB.batch([
