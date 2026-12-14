@@ -360,7 +360,7 @@ function Brand() {
 }
 
 
-type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;created_at:string};
+type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;whatsapp_consent_status?:string;whatsapp_consent_at?:string|null;created_at:string};
 type FollowUp = {id:string;lead_id:string|null;title:string;notes:string|null;due_at:string;status:string;customer_name?:string|null};
 type WorkspaceNotification = {id:string;notification_type:string;title:string;body:string;resource_type:string|null;resource_id:string|null;read_at:string|null;created_at:string};
 type KnowledgeDoc = {id:string;title:string;content:string;status:string;updated_at:string};
@@ -369,7 +369,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
   const [leads,setLeads]=useState<Lead[]>([]),[docs,setDocs]=useState<KnowledgeDoc[]>([]),[quotes,setQuotes]=useState<Quote[]>([]),[followUps,setFollowUps]=useState<FollowUp[]>([]),[notifications,setNotifications]=useState<WorkspaceNotification[]>([]);
   const [tab,setTab]=useState<"leads"|"quotes"|"knowledge"|"followups">("leads");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[problem,setProblem]=useState("");
-  const [customer,setCustomer]=useState(""),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[notes,setNotes]=useState("");
+  const [customer,setCustomer]=useState(""),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[notes,setNotes]=useState(""),[whatsappConsent,setWhatsappConsent]=useState(false);
   const [quoteCustomer,setQuoteCustomer]=useState(""),[quotePhone,setQuotePhone]=useState(""),[description,setDescription]=useState(""),[amount,setAmount]=useState("");
   const [title,setTitle]=useState(""),[content,setContent]=useState("");
   const [followTitle,setFollowTitle]=useState(""),[followDue,setFollowDue]=useState(""),[followNotes,setFollowNotes]=useState(""),[followLead,setFollowLead]=useState("");
@@ -395,7 +395,7 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
   async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations"|"follow-ups",body:unknown) {
     event.preventDefault();setBusy(true);setProblem("");setNotice("");
     try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":kind==="follow-ups"?"Follow-up reminder created.":"Quotation created."); 
-      if(kind==="leads"){setCustomer("");setPhone("");setEmail("");setNotes("");}
+      if(kind==="leads"){setCustomer("");setPhone("");setEmail("");setNotes("");setWhatsappConsent(false);}
       if(kind==="follow-ups"){setFollowTitle("");setFollowDue("");setFollowNotes("");setFollowLead("");}
       if(kind==="knowledge"){setTitle("");setContent("");}
       if(kind==="quotations"){setQuoteCustomer("");setQuotePhone("");setDescription("");setAmount("");}
@@ -409,15 +409,15 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
     <div className="tools-tabs">{([["leads","Customers & leads"],["followups","Follow-ups"],["quotes","Quotations"],["knowledge","Knowledge base"]] as const).map(([key,label])=><button key={key} className={tab===key?"tool-tab selected":"tool-tab"} onClick={()=>setTab(key)}>{label}</button>)}</div>
     {notice&&<div className="tool-notice">{notice}</div>}{problem&&<div className="auth-error">{problem}</div>}
     {tab==="leads"&&<div className="tool-panel" id="module-1"><div><h3>Capture a customer enquiry</h3><p className="tool-subtitle">Record new prospects and track follow-up status.</p></div>
-      <form className="tool-form" onSubmit={e=>submit(e,"leads",{customer_name:customer,phone,email,notes})}>
+      <form className="tool-form" onSubmit={e=>submit(e,"leads",{customer_name:customer,phone,email,notes,whatsapp_consent:whatsappConsent})}>
         <label>Customer name<input required minLength={2} value={customer} onChange={e=>setCustomer(e.target.value)} placeholder="Customer or contact name"/></label>
         <label>Phone number<input value={phone} onChange={e=>setPhone(e.target.value)} placeholder="07xx xxx xxx"/></label>
         <label>Email address<input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="Optional email"/></label>
-        <label className="wide-field">Enquiry / notes<textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder="What does the customer need?"/></label>
+        <label className="wide-field">Enquiry / notes<textarea value={notes} onChange={e=>setNotes(e.target.value)} placeholder="What does the customer need?"/></label>\n        <label className="wide-field consent-field"><input type="checkbox" checked={whatsappConsent} onChange={e=>setWhatsappConsent(e.target.checked)}/> Customer has explicitly agreed to receive WhatsApp follow-up messages. Leave unchecked if permission has not been given.</label>
         <button className="primary-button" disabled={busy}>Save customer lead</button>
       </form>
       <div className="records-heading"><h3>Recent leads</h3><span>{leads.length} records</span></div>
-      {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
+      {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""} · WhatsApp: {x.whatsapp_consent_status==="granted"?"Opted in":"No consent recorded"}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
     </div>}
 
     {tab==="followups"&&<div className="tool-panel" id="module-4"><div><h3>Plan customer follow-ups</h3><p className="tool-subtitle">Create reminders for calls, quotations and customer check-ins. These are workspace tasks; no message is sent automatically.</p></div>
