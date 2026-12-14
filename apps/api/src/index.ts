@@ -754,6 +754,68 @@ export default {
       } catch(e) { return json({ok:false,error:e instanceof Error?e.message:"Update failed"},e instanceof AuthenticationError?401:500,cors); }
     }
 
+
+    const followUpsRoute = url.pathname.match(/^\\/v1\\/tenants\\/([^/]+)\\/follow-ups(?:\\/([^/]+))?$/);
+    if (followUpsRoute) {
+      try {
+        const user = await resolveUser(request, env);
+        const tenantId = decodeURIComponent(followUpsRoute[1]);
+        const taskId = followUpsRoute[2] ? decodeURIComponent(followUpsRoute[2]) : null;
+        const member = await env.DB.prepare(
+          "SELECT id, role FROM tenant_members WHERE tenant_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+        ).bind(tenantId, user.id).first<{ id: string; role: string }>();
+        if (!member) return json({ ok: false, error: "Workspace access denied" }, 403, cors);
+        if (request.method === "GET" && !taskId) {
+          const rows = await env.DB.prepare(
+            "SELECT f.id, f.lead_id, f.title, f.notes, f.due_at, f.status, f.created_at, f.updated_at, l.customer_name FROM follow_up_tasks f LEFT JOIN leads l ON l.id = f.lead_id AND l.tenant_id = f.tenant_id WHERE f.tenant_id = ? ORDER BY CASE f.status WHEN 'open' THEN 0 ELSE 1 END, f.due_at ASC LIMIT 200",
+          ).bind(tenantId).all();
+          return json({ ok: true, follow_ups: rows.results ?? [] }, 200, cors);
+        }
+        if (member.role === "viewer") return json({ ok: false, error: "Insufficient workspace permissions" }, 403, cors);
+        if (request.method === "POST" && !taskId) {
+          const body = await request.json() as { title?: unknown; notes?: unknown; due_at?: unknown; lead_id?: unknown };
+          const title = typeof body.title === "string" ? body.title.trim() : "";
+          const dueAt = typeof body.due_at === "string" ? body.due_at : "";
+          const dueDate = new Date(dueAt);
+          if (title.length < 2 || title.length > 160 || !dueAt || Number.isNaN(dueDate.getTime())) {
+            return json({ ok: false, error: "Enter a task title and a valid due date" }, 400, cors);
+          }
+          const leadId = typeof body.lead_id === "string" && body.lead_id ? body.lead_id : null;
+          if (leadId) {
+            const lead = await env.DB.prepare("SELECT id FROM leads WHERE id = ? AND tenant_id = ?").bind(leadId, tenantId).first();
+            if (!lead) return json({ ok: false, error: "Selected lead was not found in this workspace" }, 404, cors);
+          }
+          const id = crypto.randomUUID();
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            "INSERT INTO follow_up_tasks (id, tenant_id, lead_id, title, notes, due_at, status, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?, ?)",
+          ).bind(id, tenantId, leadId, title, typeof body.notes === "string" ? body.notes.slice(0, 2000) : null, dueDate.toISOString(), member.id, now, now).run();
+          await env.DB.prepare(
+            "INSERT INTO audit_events (id, tenant_id, actor_member_id, action, resource_type, resource_id, created_at) VALUES (?, ?, ?, 'follow_up.created', 'follow_up', ?, ?)",
+          ).bind(crypto.randomUUID(), tenantId, member.id, id, now).run();
+          return json({ ok: true, id }, 201, cors);
+        }
+        if (request.method === "PATCH" && taskId) {
+          const body = await request.json() as { status?: unknown };
+          if (body.status !== "completed" && body.status !== "cancelled" && body.status !== "open") {
+            return json({ ok: false, error: "Invalid follow-up status" }, 400, cors);
+          }
+          const now = new Date().toISOString();
+          const result = await env.DB.prepare(
+            "UPDATE follow_up_tasks SET status = ?, updated_at = ? WHERE id = ? AND tenant_id = ?",
+          ).bind(body.status, now, taskId, tenantId).run();
+          if (!result.meta.changes) return json({ ok: false, error: "Follow-up task not found" }, 404, cors);
+          await env.DB.prepare(
+            "INSERT INTO audit_events (id, tenant_id, actor_member_id, action, resource_type, resource_id, created_at) VALUES (?, ?, ?, 'follow_up.status_changed', 'follow_up', ?, ?)",
+          ).bind(crypto.randomUUID(), tenantId, member.id, taskId, now).run();
+          return json({ ok: true }, 200, cors);
+        }
+        return json({ ok: false, error: "Method not allowed" }, 405, cors);
+      } catch (error) {
+        return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Unable to process follow-up task" }, error instanceof AuthenticationError ? 401 : 500, cors);
+      }
+    }
+
     return json({ ok: false, error: "Not found" }, 404, cors);
   },
 };
