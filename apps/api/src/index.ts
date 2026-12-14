@@ -200,13 +200,13 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
   catch { return json({ ok: false, error: "Invalid JSON body" }, 400); }
   const tenantId = typeof body.tenant_id === "string" ? body.tenant_id : "";
   const image = typeof body.image === "string" ? body.image : "";
-  const imageName = typeof body.image_name === "string" ? body.image_name.replace(/[\\r\\n]/g, "").slice(0, 120) : "uploaded image";
+  const imageName = typeof body.image_name === "string" ? body.image_name.replace(/[\r\n]/g, "").slice(0, 120) : "uploaded image";
   const message = typeof body.message === "string" ? body.message.trim() : "";
   if (!tenantId || (!message && !image) || message.length > 4000) {
     return json({ ok: false, error: "A business workspace and a message (up to 4,000 characters) or image are required" }, 400);
   }
   if (image) {
-    if (!/^data:image\\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)) {
+    if (!/^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)) {
       return json({ ok: false, error: "Use a JPEG, PNG or WebP image." }, 400);
     }
     try {
@@ -305,7 +305,7 @@ async function handleAiChat(request: Request, env: Env): Promise<Response> {
 
   const assistantId = crypto.randomUUID();
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, created_at) VALUES (?, ?, ?, 'customer', ?, ?)").bind(crypto.randomUUID(), tenantId, conversationId, image ? (message || "Please analyse the attached image.") + "\\n[Image attached: " + imageName + "]" : message, now),
+    env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, created_at) VALUES (?, ?, ?, 'customer', ?, ?)").bind(crypto.randomUUID(), tenantId, conversationId, image ? (message || "Please analyse the attached image.") + "\n[Image attached: " + imageName + "]" : message, now),
     env.DB.prepare("INSERT INTO messages (id, tenant_id, conversation_id, sender_type, body, ai_model, created_at) VALUES (?, ?, ?, 'assistant', ?, ?, ?)").bind(assistantId, tenantId, conversationId, answer, result.model ?? model, new Date().toISOString()),
     env.DB.prepare("UPDATE conversations SET updated_at = ? WHERE id = ? AND tenant_id = ?").bind(new Date().toISOString(), conversationId, tenantId),
     env.DB.prepare("INSERT INTO usage_events (id, tenant_id, event_type, quantity, metadata_json, created_at) VALUES (?, ?, 'ai_message', 1, ?, ?)").bind(crypto.randomUUID(), tenantId, JSON.stringify({ model: result.model ?? model, input_type: image ? "image" : "text" }), new Date().toISOString()),
