@@ -755,7 +755,7 @@ export default {
     }
 
 
-    const followUpsRoute = url.pathname.match(/^\\/v1\\/tenants\\/([^/]+)\\/follow-ups(?:\\/([^/]+))?$/);
+    const followUpsRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/follow-ups(?:\/([^/]+))?$/);
     if (followUpsRoute) {
       try {
         const user = await resolveUser(request, env);
