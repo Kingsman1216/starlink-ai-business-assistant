@@ -783,6 +783,94 @@ export default {
 
 
 
+    const whatsappQueueRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/whatsapp-messages(?:\/([^/]+))?$/);
+    if (whatsappQueueRoute) {
+      try {
+        const user = await resolveUser(request, env);
+        const tenantId = decodeURIComponent(whatsappQueueRoute[1]);
+        const messageId = whatsappQueueRoute[2] ? decodeURIComponent(whatsappQueueRoute[2]) : null;
+        const member = await env.DB.prepare(
+          "SELECT id, role FROM tenant_members WHERE tenant_id = ? AND user_id = ? AND status = 'active' LIMIT 1",
+        ).bind(tenantId, user.id).first<{ id: string; role: string }>();
+        if (!member) return json({ ok: false, error: "Workspace access denied" }, 403, cors);
+
+        if (request.method === "GET" && !messageId) {
+          const rows = await env.DB.prepare(
+            "SELECT q.id, q.lead_id, l.customer_name, q.recipient_phone, q.template_name, q.language_code, q.body_preview, q.status, q.approved_at, q.sent_at, q.failure_reason, q.created_at, q.updated_at FROM whatsapp_message_queue q JOIN leads l ON l.id = q.lead_id AND l.tenant_id = q.tenant_id WHERE q.tenant_id = ? ORDER BY q.created_at DESC LIMIT 100",
+          ).bind(tenantId).all();
+          return json({ ok: true, messages: rows.results ?? [] }, 200, cors);
+        }
+
+        if (member.role === "viewer") return json({ ok: false, error: "Insufficient workspace permissions" }, 403, cors);
+
+        if (request.method === "POST" && !messageId) {
+          const body = await request.json() as { lead_id?: unknown; template_name?: unknown; language_code?: unknown; body_preview?: unknown; idempotency_key?: unknown };
+          const leadId = typeof body.lead_id === "string" ? body.lead_id : "";
+          const templateName = typeof body.template_name === "string" ? body.template_name.trim() : "";
+          const languageCode = typeof body.language_code === "string" ? body.language_code.trim() : "en";
+          const bodyPreview = typeof body.body_preview === "string" ? body.body_preview.trim() : "";
+          const idempotencyKey = typeof body.idempotency_key === "string" && body.idempotency_key.trim()
+            ? body.idempotency_key.trim().slice(0, 120) : crypto.randomUUID();
+          if (!leadId || !/^[a-z0-9_]{2,128}$/i.test(templateName) || !/^[a-z]{2,3}(?:_[A-Z]{2})?$/.test(languageCode) || bodyPreview.length < 2 || bodyPreview.length > 1000) {
+            return json({ ok: false, error: "Select a lead and provide a valid approved-template name, language code and message preview" }, 400, cors);
+          }
+          const lead = await env.DB.prepare(
+            "SELECT id, phone, whatsapp_consent_status FROM leads WHERE id = ? AND tenant_id = ? LIMIT 1",
+          ).bind(leadId, tenantId).first<{ id: string; phone: string | null; whatsapp_consent_status: string }>();
+          if (!lead) return json({ ok: false, error: "Lead not found" }, 404, cors);
+          if (lead.whatsapp_consent_status !== "granted") return json({ ok: false, error: "WhatsApp opt-in is required before adding a recipient to the message queue" }, 409, cors);
+          const phone = normalizeKenyanPhone(lead.phone);
+          if (!phone) return json({ ok: false, error: "The lead must have a valid Kenyan mobile number" }, 400, cors);
+          const existing = await env.DB.prepare(
+            "SELECT id, status FROM whatsapp_message_queue WHERE tenant_id = ? AND idempotency_key = ? LIMIT 1",
+          ).bind(tenantId, idempotencyKey).first<{ id: string; status: string }>();
+          if (existing) return json({ ok: true, id: existing.id, status: existing.status, duplicate: true }, 200, cors);
+          const id = crypto.randomUUID();
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            "INSERT INTO whatsapp_message_queue (id, tenant_id, lead_id, recipient_phone, template_name, language_code, body_preview, status, consent_status_at_creation, idempotency_key, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', 'granted', ?, ?, ?, ?)",
+          ).bind(id, tenantId, leadId, phone, templateName, languageCode, bodyPreview, idempotencyKey, member.id, now, now).run();
+          await env.DB.prepare(
+            "INSERT INTO audit_events (id, tenant_id, actor_member_id, action, resource_type, resource_id, created_at) VALUES (?, ?, ?, 'whatsapp_message.drafted', 'whatsapp_message', ?, ?)",
+          ).bind(crypto.randomUUID(), tenantId, member.id, id, now).run();
+          return json({ ok: true, id, status: "draft" }, 201, cors);
+        }
+
+        if (request.method === "PATCH" && messageId) {
+          const body = await request.json() as { status?: unknown };
+          if (body.status !== "approved" && body.status !== "cancelled") {
+            return json({ ok: false, error: "Only approval or cancellation is supported" }, 400, cors);
+          }
+          const item = await env.DB.prepare(
+            "SELECT id, lead_id, status FROM whatsapp_message_queue WHERE id = ? AND tenant_id = ? LIMIT 1",
+          ).bind(messageId, tenantId).first<{ id: string; lead_id: string; status: string }>();
+          if (!item) return json({ ok: false, error: "Message draft not found" }, 404, cors);
+          if (item.status !== "draft" && !(body.status === "cancelled" && item.status === "approved")) {
+            return json({ ok: false, error: "This message can no longer be changed" }, 409, cors);
+          }
+          if (body.status === "approved") {
+            const lead = await env.DB.prepare(
+              "SELECT phone, whatsapp_consent_status FROM leads WHERE id = ? AND tenant_id = ? LIMIT 1",
+            ).bind(item.lead_id, tenantId).first<{ phone: string | null; whatsapp_consent_status: string }>();
+            if (!lead || lead.whatsapp_consent_status !== "granted" || !normalizeKenyanPhone(lead.phone)) {
+              return json({ ok: false, error: "Approval blocked: current WhatsApp consent and a valid phone number are required" }, 409, cors);
+            }
+          }
+          const now = new Date().toISOString();
+          await env.DB.prepare(
+            "UPDATE whatsapp_message_queue SET status = ?, approved_by = CASE WHEN ? = 'approved' THEN ? ELSE approved_by END, approved_at = CASE WHEN ? = 'approved' THEN ? ELSE approved_at END, updated_at = ? WHERE id = ? AND tenant_id = ?",
+          ).bind(body.status, body.status, member.id, body.status, now, now, messageId, tenantId).run();
+          await env.DB.prepare(
+            "INSERT INTO audit_events (id, tenant_id, actor_member_id, action, resource_type, resource_id, created_at) VALUES (?, ?, ?, ?, 'whatsapp_message', ?, ?)",
+          ).bind(crypto.randomUUID(), tenantId, member.id, body.status === "approved" ? "whatsapp_message.approved" : "whatsapp_message.cancelled", messageId, now).run();
+          return json({ ok: true, status: body.status, sent: false }, 200, cors);
+        }
+        return json({ ok: false, error: "Method not allowed" }, 405, cors);
+      } catch (error) {
+        return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Unable to process WhatsApp message" }, error instanceof AuthenticationError ? 401 : 500, cors);
+      }
+    }
+
     const notificationsRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/notifications(?:\/([^/]+))?$/);
     if (notificationsRoute) {
       try {
