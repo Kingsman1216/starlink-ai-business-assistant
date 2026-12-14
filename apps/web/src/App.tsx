@@ -78,7 +78,9 @@ export default function App() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [aiInput, setAiInput] = useState("");
-  const [aiMessages, setAiMessages] = useState<{ role: "user" | "assistant"; content: string }[]>([]);
+  const [aiMessages, setAiMessages] = useState<{ role: "user" | "assistant"; content: string; image?: string }[]>([]);
+  const [aiImageData, setAiImageData] = useState("");
+  const [aiImageName, setAiImageName] = useState("");
   const [aiBusy, setAiBusy] = useState(false);
   const [aiConversationId, setAiConversationId] = useState("");
   const [conversationList, setConversationList] = useState<{id:string;customer_name:string|null;customer_phone:string|null;channel:string;status:string;updated_at:string;last_message:string|null}[]>([]);
@@ -243,6 +245,8 @@ export default function App() {
     setAiConversationId("");
     setAiMessages([]);
     setAiInput("");
+    setAiImageData("");
+    setAiImageName("");
   }
 
   useEffect(() => {
@@ -251,16 +255,23 @@ export default function App() {
 
   async function sendAiMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const messageText = aiInput.trim();
+    const imageData = aiImageData;
+    const imageName = aiImageName;
+    const messageText = aiInput.trim() || (imageData ? "Please analyse the attached image." : "");
     const tenantId = tenants[0]?.id;
-    if (!messageText || !tenantId || !API_URL || !session) return;
+    if ((!messageText && !imageData) || !tenantId || !API_URL || !session) return;
     setAiBusy(true); setError(""); setAiInput("");
-    setAiMessages((items) => [...items, { role: "user", content: messageText }]);
+    setAiMessages((items) => [...items, { role: "user", content: messageText, ...(imageData ? { image: imageData } : {}) }]);
     try {
       const response = await fetch(API_URL + "/v1/ai/chat", {
         method: "POST",
         headers: { "content-type": "application/json", Authorization: "Bearer " + session.access_token },
-        body: JSON.stringify({ tenant_id: tenantId, message: messageText, ...(aiConversationId ? { conversation_id: aiConversationId } : {}) }),
+        body: JSON.stringify({
+          tenant_id: tenantId,
+          message: messageText,
+          ...(aiConversationId ? { conversation_id: aiConversationId } : {}),
+          ...(imageData ? { image: imageData, image_name: imageName } : {}),
+        }),
       });
       const data = await response.json() as { ok: boolean; answer?: string; conversation_id?: string; lead_captured?: boolean; error?: string; provider_status?: number; detail?: string };
       if (!response.ok || !data.ok || !data.answer) {
@@ -269,6 +280,8 @@ export default function App() {
       }
       setAiConversationId(data.conversation_id ?? "");
       setAiMessages((items) => [...items, { role: "assistant", content: data.answer! }]);
+      setAiImageData("");
+      setAiImageName("");
       loadConversationList().catch(()=>{});
       if (data.lead_captured) window.dispatchEvent(new Event("starlink-refresh-leads"));
     } catch (err) {
@@ -341,10 +354,24 @@ export default function App() {
           </div>
           <div className="ai-chat-messages" aria-live="polite">
             {aiMessages.length === 0 && <div className="ai-empty"><strong>Hello! I'm your STARLINK AI assistant.</strong><span>Ask me to help with customer enquiries, business information, or preparing a response. I'll be clear when I don't have enough information.</span></div>}
-            {aiMessages.map((item, index) => <div className={item.role === "user" ? "ai-message user-message" : "ai-message assistant-message"} key={index}><small>{item.role === "user" ? "YOU" : "STARLINK AI"}</small>{item.role === "assistant" ? <MarkdownContent content={item.content} /> : <p>{item.content}</p>}</div>)}
+            {aiMessages.map((item, index) => <div className={item.role === "user" ? "ai-message user-message" : "ai-message assistant-message"} key={index}><small>{item.role === "user" ? "YOU" : "STARLINK AI"}</small>{item.image && <img className="ai-message-image" src={item.image} alt="Image attached to this message" />}{item.role === "assistant" ? <MarkdownContent content={item.content} /> : <p>{item.content}</p>}</div>)}
             {aiBusy && <div className="ai-typing">Preparing your answer…</div>}
           </div>
-          <form className="ai-chat-form" onSubmit={sendAiMessage}><input value={aiInput} onChange={(e) => setAiInput(e.target.value)} maxLength={4000} placeholder="Ask something about your business…" aria-label="Message your AI assistant" /><button className="primary-button" disabled={aiBusy || !aiInput.trim() || !API_URL}>{aiBusy ? "Thinking…" : "Send"}</button></form>
+          {aiImageData && <div className="ai-image-preview"><img src={aiImageData} alt="Selected image preview" /><span>{aiImageName}</span><button type="button" onClick={() => { setAiImageData(""); setAiImageName(""); }}>Remove image</button></div>}
+          <form className="ai-chat-form" onSubmit={sendAiMessage}>
+            <label className="ai-attach-button" title="Attach a JPEG, PNG or WebP image">＋ Image<input className="ai-file-input" type="file" accept="image/jpeg,image/png,image/webp" disabled={aiBusy} onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              if (!["image/jpeg","image/png","image/webp"].includes(file.type)) { setError("Choose a JPEG, PNG or WebP image."); e.target.value = ""; return; }
+              if (file.size > 4 * 1024 * 1024) { setError("Images must be 4 MB or smaller."); e.target.value = ""; return; }
+              const reader = new FileReader();
+              reader.onload = () => { if (typeof reader.result === "string") { setAiImageData(reader.result); setAiImageName(file.name); setError(""); } };
+              reader.onerror = () => setError("Unable to read the selected image.");
+              reader.readAsDataURL(file);
+            }} /></label>
+            <input value={aiInput} onChange={(e) => setAiInput(e.target.value)} maxLength={4000} placeholder="Ask something or attach an image…" aria-label="Message your AI assistant" />
+            <button className="primary-button" disabled={aiBusy || (!aiInput.trim() && !aiImageData) || !API_URL}>{aiBusy ? "Thinking…" : "Send"}</button>
+          </form>
           <div className="ai-chat-footnote">AI-generated responses can be wrong. Verify important business decisions and customer commitments.</div>
         </section>}
         <WorkspaceTools apiUrl={API_URL} token={session.access_token} tenantId={tenants[0].id} />
