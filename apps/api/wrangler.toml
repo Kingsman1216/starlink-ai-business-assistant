@@ -3,6 +3,9 @@ main = "src/index.ts"
 compatibility_date = "2026-12-11"
 compatibility_flags = ["nodejs_compat"]
 
+[triggers]
+crons = ["*/15 * * * *"]
+
 [vars]
 APP_ENV = "development"
 AI_MODEL = "@cf/google/gemma-4-26b-a4b-it"
