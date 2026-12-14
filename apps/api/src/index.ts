@@ -313,6 +313,7 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
           image,
           ...(task === "query" ? { question: prompt || "Describe the visible contents of this image and identify any apparent device damage or fault. State uncertainty clearly." } : { caption_length: "long" }),
           reasoning: false,
+          stream: false,
           temperature: 0.2,
           max_tokens: 1200,
         }) as typeof result;
