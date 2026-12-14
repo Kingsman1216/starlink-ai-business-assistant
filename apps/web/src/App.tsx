@@ -90,14 +90,15 @@ export default function App() {
       "Overview": "workspace-overview",
       "AI receptionist": "ai-receptionist",
       "Customers & leads": "module-1",
+      "Follow-ups": "module-4",
       "Quotations": "module-2",
       "Knowledge base": "knowledge-base",
       "Insights": "module-3",
       "Settings": "workspace-settings",
     };
     setActiveNav(item);
-    if (["Customers & leads", "Quotations", "Knowledge base"].includes(item)) {
-      window.dispatchEvent(new CustomEvent("starlink-tools-tab", { detail: item === "Customers & leads" ? "leads" : item === "Quotations" ? "quotes" : "knowledge" }));
+    if (["Customers & leads", "Follow-ups", "Quotations", "Knowledge base"].includes(item)) {
+      window.dispatchEvent(new CustomEvent("starlink-tools-tab", { detail: item === "Customers & leads" ? "leads" : item === "Follow-ups" ? "followups" : item === "Quotations" ? "quotes" : "knowledge" }));
       document.getElementById("business-tools")?.scrollIntoView({ behavior: "smooth", block: "start" });
       return;
     }
@@ -319,7 +320,7 @@ export default function App() {
       <a className="brand" href="#"><span className="brand-mark">S</span><span><strong>STARLINK</strong><small>AI BUSINESS ASSISTANT</small></span></a>
       <div className="workspace-label">WORKSPACE</div>
       <nav className="side-nav" aria-label="Main navigation">
-        {["Overview", "AI receptionist", "Customers & leads", "Quotations", "Knowledge base", "Insights", "Settings"].map((item) => <button type="button" className={activeNav === item ? "nav-item active" : "nav-item"} key={item} onClick={() => navigateTo(item)}><span className="nav-dot" />{item}</button>)}
+        {["Overview", "AI receptionist", "Customers & leads", "Follow-ups", "Quotations", "Knowledge base", "Insights", "Settings"].map((item) => <button type="button" className={activeNav === item ? "nav-item active" : "nav-item"} key={item} onClick={() => navigateTo(item)}><span className="nav-dot" />{item}</button>)}
       </nav>
       <div className="sidebar-bottom"><div className="help-card"><span className="help-icon">?</span><strong>Need a hand?</strong><p>Your business assistant workspace is being prepared.</p></div><div className="account-row"><div className="avatar">{(user.email ?? "U").slice(0, 1).toUpperCase()}</div><span><strong>{user.email}</strong><small>Signed in</small></span></div></div>
     </aside>
@@ -360,43 +361,46 @@ function Brand() {
 
 
 type Lead = {id:string;customer_name:string;phone:string|null;email:string|null;status:string;notes:string|null;created_at:string};
+type FollowUp = {id:string;lead_id:string|null;title:string;notes:string|null;due_at:string;status:string;customer_name?:string|null};
 type KnowledgeDoc = {id:string;title:string;content:string;status:string;updated_at:string};
 type Quote = {id:string;quote_number:string;customer_name:string;customer_phone:string|null;total_minor:number;status:string;created_at:string};
 function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tenantId:string}) {
-  const [leads,setLeads]=useState<Lead[]>([]),[docs,setDocs]=useState<KnowledgeDoc[]>([]),[quotes,setQuotes]=useState<Quote[]>([]);
-  const [tab,setTab]=useState<"leads"|"quotes"|"knowledge">("leads");
+  const [leads,setLeads]=useState<Lead[]>([]),[docs,setDocs]=useState<KnowledgeDoc[]>([]),[quotes,setQuotes]=useState<Quote[]>([]),[followUps,setFollowUps]=useState<FollowUp[]>([]);
+  const [tab,setTab]=useState<"leads"|"quotes"|"knowledge"|"followups">("leads");
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(""),[problem,setProblem]=useState("");
   const [customer,setCustomer]=useState(""),[phone,setPhone]=useState(""),[email,setEmail]=useState(""),[notes,setNotes]=useState("");
   const [quoteCustomer,setQuoteCustomer]=useState(""),[quotePhone,setQuotePhone]=useState(""),[description,setDescription]=useState(""),[amount,setAmount]=useState("");
   const [title,setTitle]=useState(""),[content,setContent]=useState("");
+  const [followTitle,setFollowTitle]=useState(""),[followDue,setFollowDue]=useState(""),[followNotes,setFollowNotes]=useState(""),[followLead,setFollowLead]=useState("");
   const base=apiUrl+"/v1/tenants/"+encodeURIComponent(tenantId);
   async function request(path:string,method="GET",body?:unknown) {
     const res=await fetch(base+"/"+path,{method,headers:{"content-type":"application/json",Authorization:"Bearer "+token},...(body?{body:JSON.stringify(body)}:{})});
-    const data=await res.json() as {ok:boolean;error?:string;leads?:Lead[];knowledge?:KnowledgeDoc[];quotations?:Quote[]};
+    const data=await res.json() as {ok:boolean;error?:string;leads?:Lead[];knowledge?:KnowledgeDoc[];quotations?:Quote[];follow_ups?:FollowUp[]};
     if(!res.ok||!data.ok) throw new Error(data.error??"The request could not be completed.");
     return data;
   }
   async function refresh() {
-    const [l,k,q]=await Promise.all([request("leads"),request("knowledge"),request("quotations")]);
-    setLeads(l.leads??[]);setDocs(k.knowledge??[]);setQuotes(q.quotations??[]);
+    const [l,k,q,f]=await Promise.all([request("leads"),request("knowledge"),request("quotations"),request("follow-ups")]);
+    setLeads(l.leads??[]);setDocs(k.knowledge??[]);setQuotes(q.quotations??[]);setFollowUps(f.follow_ups??[]);
   }
   useEffect(()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to load records."));},[tenantId,token]);
-  useEffect(()=>{const handler=(event:Event)=>{const next=(event as CustomEvent<"leads"|"quotes"|"knowledge">).detail;if(next)setTab(next);};window.addEventListener("starlink-tools-tab",handler);return()=>window.removeEventListener("starlink-tools-tab",handler);},[]);
+  useEffect(()=>{const handler=(event:Event)=>{const next=(event as CustomEvent<"leads"|"quotes"|"knowledge"|"followups">).detail;if(next)setTab(next);};window.addEventListener("starlink-tools-tab",handler);return()=>window.removeEventListener("starlink-tools-tab",handler);},[]);
   useEffect(()=>{const handler=()=>{refresh().catch(e=>setProblem(e instanceof Error?e.message:"Unable to refresh leads."));};window.addEventListener("starlink-refresh-leads",handler);return()=>window.removeEventListener("starlink-refresh-leads",handler);},[tenantId,token]);
-  async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations",body:unknown) {
+  async function submit(event:FormEvent<HTMLFormElement>,kind:"leads"|"knowledge"|"quotations"|"follow-ups",body:unknown) {
     event.preventDefault();setBusy(true);setProblem("");setNotice("");
-    try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":"Quotation created."); 
+    try { await request(kind,"POST",body); await refresh();setNotice(kind==="leads"?"Customer lead saved.":kind==="knowledge"?"Knowledge document saved.":kind==="follow-ups"?"Follow-up reminder created.":"Quotation created."); 
       if(kind==="leads"){setCustomer("");setPhone("");setEmail("");setNotes("");}
+      if(kind==="follow-ups"){setFollowTitle("");setFollowDue("");setFollowNotes("");setFollowLead("");}
       if(kind==="knowledge"){setTitle("");setContent("");}
       if(kind==="quotations"){setQuoteCustomer("");setQuotePhone("");setDescription("");setAmount("");}
     } catch(e){setProblem(e instanceof Error?e.message:"Unable to save.");} finally{setBusy(false);}
   }
-  async function updateStatus(kind:"leads"|"knowledge",id:string,status:string) {
+  async function updateStatus(kind:"leads"|"knowledge"|"follow-ups",id:string,status:string) {
     setBusy(true);setProblem("");try{await request(kind+"/"+encodeURIComponent(id),"PATCH",{status});await refresh();setNotice("Status updated.");}catch(e){setProblem(e instanceof Error?e.message:"Unable to update.");}finally{setBusy(false);}
   }
   return <><section className="tools-section" id="business-tools">
     <div className="section-heading modules-heading"><div><div className="eyebrow">BUSINESS OPERATIONS</div><h2>Manage your business</h2></div><span className="muted-label">Live workspace records</span></div>
-    <div className="tools-tabs">{([["leads","Customers & leads"],["quotes","Quotations"],["knowledge","Knowledge base"]] as const).map(([key,label])=><button key={key} className={tab===key?"tool-tab selected":"tool-tab"} onClick={()=>setTab(key)}>{label}</button>)}</div>
+    <div className="tools-tabs">{([["leads","Customers & leads"],["followups","Follow-ups"],["quotes","Quotations"],["knowledge","Knowledge base"]] as const).map(([key,label])=><button key={key} className={tab===key?"tool-tab selected":"tool-tab"} onClick={()=>setTab(key)}>{label}</button>)}</div>
     {notice&&<div className="tool-notice">{notice}</div>}{problem&&<div className="auth-error">{problem}</div>}
     {tab==="leads"&&<div className="tool-panel" id="module-1"><div><h3>Capture a customer enquiry</h3><p className="tool-subtitle">Record new prospects and track follow-up status.</p></div>
       <form className="tool-form" onSubmit={e=>submit(e,"leads",{customer_name:customer,phone,email,notes})}>
@@ -408,6 +412,18 @@ function WorkspaceTools({apiUrl,token,tenantId}:{apiUrl:string;token:string;tena
       </form>
       <div className="records-heading"><h3>Recent leads</h3><span>{leads.length} records</span></div>
       {leads.length===0?<p className="empty-records">No customer leads yet. Add your first enquiry above.</p>:<div className="records-list">{leads.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.customer_name}</strong><small>{[x.phone,x.email].filter(Boolean).join(" · ")||"No contact details"}{x.notes?" — "+x.notes:""}</small></div><select aria-label={"Status for "+x.customer_name} value={x.status} disabled={busy} onChange={e=>updateStatus("leads",x.id,e.target.value)}>{["new","contacted","qualified","converted","lost"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
+    </div>}
+
+    {tab==="followups"&&<div className="tool-panel" id="module-4"><div><h3>Plan customer follow-ups</h3><p className="tool-subtitle">Create reminders for calls, quotations and customer check-ins. These are workspace tasks; no message is sent automatically.</p></div>
+      <form className="tool-form" onSubmit={e=>submit(e,"follow-ups",{title:followTitle,due_at:followDue,notes:followNotes,lead_id:followLead||null})}>
+        <label className="wide-field">Follow-up task<input required minLength={2} maxLength={160} value={followTitle} onChange={e=>setFollowTitle(e.target.value)} placeholder="e.g. Call customer about laptop repair"/></label>
+        <label>Due date and time<input type="datetime-local" required value={followDue} onChange={e=>setFollowDue(e.target.value)}/></label>
+        <label>Related lead<select value={followLead} onChange={e=>setFollowLead(e.target.value)}><option value="">No linked lead</option>{leads.map(x=><option key={x.id} value={x.id}>{x.customer_name}</option>)}</select></label>
+        <label className="wide-field">Notes<textarea value={followNotes} onChange={e=>setFollowNotes(e.target.value)} placeholder="What needs to be discussed or checked?"/></label>
+        <button className="primary-button" disabled={busy}>Create follow-up reminder</button>
+      </form>
+      <div className="records-heading"><h3>Follow-up schedule</h3><span>{followUps.filter(x=>x.status==="open").length} open · {followUps.length} total</span></div>
+      {followUps.length===0?<p className="empty-records">No follow-up reminders yet. Create one above.</p>:<div className="records-list">{followUps.map(x=><article className="record-row" key={x.id}><div className="record-main"><strong>{x.title}</strong><small>{x.customer_name?x.customer_name+" · ":""}{new Date(x.due_at).toLocaleString()} {x.notes?" · "+x.notes:""}</small></div><select aria-label={"Status for "+x.title} value={x.status} disabled={busy} onChange={e=>updateStatus("follow-ups",x.id,e.target.value)}>{["open","completed","cancelled"].map(v=><option key={v}>{v}</option>)}</select></article>)}</div>}
     </div>}
     {tab==="quotes"&&<div className="tool-panel" id="module-2"><div><h3>Create a quotation</h3><p className="tool-subtitle">Prepare a simple estimate in Kenyan shillings.</p></div>
       <form className="tool-form" onSubmit={e=>submit(e,"quotations",{customer_name:quoteCustomer,phone:quotePhone,description,amount_kes:Number(amount)})}>
