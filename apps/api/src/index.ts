@@ -555,7 +555,26 @@ async function handleWhatsAppWebhook(request: Request, env: Env): Promise<Respon
   return json({ ok: true }, 200);
 }
 
+
+async function dispatchDueFollowUpNotifications(env: Env): Promise<void> {
+  const now = new Date();
+  const horizon = new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+  const due = await env.DB.prepare("SELECT id, tenant_id, title, due_at FROM follow_up_tasks WHERE status = 'open' AND due_at <= ? ORDER BY due_at ASC LIMIT 500").bind(horizon).all<{ id: string; tenant_id: string; title: string; due_at: string }>();
+  for (const task of due.results ?? []) {
+    const members = await env.DB.prepare("SELECT id FROM tenant_members WHERE tenant_id = ? AND status = 'active' AND role IN ('owner','admin','staff')").bind(task.tenant_id).all<{ id: string }>();
+    const dueDate = new Date(task.due_at);
+    const title = dueDate.getTime() < now.getTime() ? "Follow-up overdue" : "Follow-up due within 24 hours";
+    const body = task.title + " · " + dueDate.toLocaleString("en-KE", { timeZone: "Africa/Nairobi" });
+    for (const member of members.results ?? []) {
+      await env.DB.prepare("INSERT OR IGNORE INTO notifications (id, tenant_id, member_id, notification_type, title, body, resource_type, resource_id, dedupe_key, created_at) VALUES (?, ?, ?, 'follow_up_due', ?, ?, 'follow_up', ?, ?, ?)").bind(crypto.randomUUID(), task.tenant_id, member.id, title, body, task.id, "follow-up-due:" + task.id, now.toISOString()).run();
+    }
+  }
+}
+
 export default {
+  async scheduled(_controller: ScheduledController, env: Env, _ctx: ExecutionContext): Promise<void> {
+    await dispatchDueFollowUpNotifications(env);
+  },
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     const cors = corsHeaders(request, env);
@@ -754,6 +773,31 @@ export default {
       } catch(e) { return json({ok:false,error:e instanceof Error?e.message:"Update failed"},e instanceof AuthenticationError?401:500,cors); }
     }
 
+
+
+    const notificationsRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/notifications(?:\/([^/]+))?$/);
+    if (notificationsRoute) {
+      try {
+        const user = await resolveUser(request, env);
+        const tenantId = decodeURIComponent(notificationsRoute[1]);
+        const notificationId = notificationsRoute[2] ? decodeURIComponent(notificationsRoute[2]) : null;
+        const member = await env.DB.prepare("SELECT id FROM tenant_members WHERE tenant_id = ? AND user_id = ? AND status = 'active' LIMIT 1").bind(tenantId, user.id).first<{ id: string }>();
+        if (!member) return json({ ok: false, error: "Workspace access denied" }, 403, cors);
+        if (request.method === "GET" && !notificationId) {
+          const rows = await env.DB.prepare("SELECT id, notification_type, title, body, resource_type, resource_id, read_at, created_at FROM notifications WHERE tenant_id = ? AND member_id = ? ORDER BY created_at DESC LIMIT 50").bind(tenantId, member.id).all();
+          return json({ ok: true, notifications: rows.results ?? [] }, 200, cors);
+        }
+        if (request.method === "PATCH" && notificationId) {
+          const now = new Date().toISOString();
+          const result = await env.DB.prepare("UPDATE notifications SET read_at = ? WHERE id = ? AND tenant_id = ? AND member_id = ? AND read_at IS NULL").bind(now, notificationId, tenantId, member.id).run();
+          if (!result.meta.changes) return json({ ok: false, error: "Notification not found or already read" }, 404, cors);
+          return json({ ok: true, read_at: now }, 200, cors);
+        }
+        return json({ ok: false, error: "Method not allowed" }, 405, cors);
+      } catch (error) {
+        return json({ ok: false, error: error instanceof AuthenticationError ? error.message : "Unable to load notifications" }, error instanceof AuthenticationError ? 401 : 500, cors);
+      }
+    }
 
     const followUpsRoute = url.pathname.match(/^\/v1\/tenants\/([^/]+)\/follow-ups(?:\/([^/]+))?$/);
     if (followUpsRoute) {
