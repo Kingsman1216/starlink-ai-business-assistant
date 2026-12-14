@@ -713,7 +713,7 @@ export default {
         if (!member) return json({ok:false,error:"Workspace access denied"},403,cors);
         if (request.method === "GET") {
           const sql = kind === "leads"
-            ? "SELECT id,customer_name,phone,email,source,status,notes,created_at,updated_at FROM leads WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200"
+            ? "SELECT id,customer_name,phone,email,source,status,notes,whatsapp_consent_status,whatsapp_consent_at,whatsapp_consent_source,created_at,updated_at FROM leads WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200"
             : kind === "knowledge"
               ? "SELECT id,title,content,source_type,status,created_at,updated_at FROM knowledge_documents WHERE tenant_id = ? ORDER BY updated_at DESC LIMIT 200"
               : "SELECT id,quote_number,customer_name,customer_phone,subtotal_minor,tax_minor,total_minor,status,valid_until,notes,created_at FROM quotations WHERE tenant_id = ? ORDER BY created_at DESC LIMIT 200";
@@ -728,8 +728,9 @@ export default {
           const name = typeof b.customer_name === "string" ? b.customer_name.trim() : "";
           if (name.length < 2 || name.length > 120) return json({ok:false,error:"Customer name must be 2–120 characters"},400,cors);
           const id = crypto.randomUUID();
-          await env.DB.prepare("INSERT INTO leads (id,tenant_id,customer_name,phone,email,source,status,notes,created_at,updated_at) VALUES (?,?,?,?,?,'manual','new',?,?,?)")
-            .bind(id,tenantId,name,typeof b.phone==="string"?b.phone.slice(0,40):null,typeof b.email==="string"?b.email.slice(0,160):null,typeof b.notes==="string"?b.notes.slice(0,2000):null,now,now).run();
+          const whatsappConsent = b.whatsapp_consent === true;
+          await env.DB.prepare("INSERT INTO leads (id,tenant_id,customer_name,phone,email,source,status,notes,whatsapp_consent_status,whatsapp_consent_at,whatsapp_consent_source,created_at,updated_at) VALUES (?,?,?,?,?,'manual','new',?,?,?,?,?,?)")
+            .bind(id,tenantId,name,typeof b.phone==="string"?b.phone.slice(0,40):null,typeof b.email==="string"?b.email.slice(0,160):null,typeof b.notes==="string"?b.notes.slice(0,2000):null,whatsappConsent?"granted":"unknown",whatsappConsent?now:null,whatsappConsent?"workspace_manual_capture":null,now,now).run();
           return json({ok:true,id},201,cors);
         }
         if (kind === "knowledge") {
