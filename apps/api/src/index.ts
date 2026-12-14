@@ -281,6 +281,7 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
     choices?: { message?: { content?: string } }[];
     model?: string;
     answer?: string | null;
+    response?: string | null;
     caption?: string | null;
     finish_reason?: string;
     metrics?: { input_tokens?: number; output_tokens?: number };
@@ -299,6 +300,13 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
         "Image filename: " + imageName,
         "CUSTOMER QUESTION: " + (message || "Please analyse this image and explain what you can identify."),
       ].filter(Boolean).join("\n\n");
+      const readVisionText = (value: typeof result, task: "query" | "caption"): string => {
+        // Cloudflare model response envelopes have used both `answer` and `response`.
+        const candidates = task === "caption"
+          ? [value.caption, value.answer, value.response]
+          : [value.answer, value.response, value.caption];
+        return candidates.find((item): item is string => typeof item === "string" && item.trim().length > 0)?.trim() ?? "";
+      };
       const runVision = async (task: "query" | "caption", prompt?: string) =>
         await env.AI.run(visionModel, {
           task,
@@ -311,7 +319,7 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
 
       // A transient empty answer should not become a customer-facing failure.
       result = await runVision("query", question);
-      answer = typeof result.answer === "string" ? result.answer.trim() : "";
+      answer = readVisionText(result, "query");
       if (!answer) {
         console.warn("Workers AI vision query returned no answer; retrying", {
           model: result.model ?? visionModel,
@@ -321,12 +329,12 @@ async function handleAiChat(request: Request, env: Env, publicMode = false): Pro
         });
         result = await runVision("query",
           "What can you directly see in this image? If it is a phone or computer, describe visible condition or damage. Give a concise, cautious assessment.");
-        answer = typeof result.answer === "string" ? result.answer.trim() : "";
+        answer = readVisionText(result, "query");
       }
       // Caption is a last-resort visual fallback; it still provides useful image feedback.
       if (!answer) {
         result = await runVision("caption");
-        answer = typeof result.caption === "string" ? result.caption.trim() : "";
+        answer = readVisionText(result, "caption");
       }
       if (!answer) {
         console.error("Workers AI vision returned no usable query answer or caption", {
